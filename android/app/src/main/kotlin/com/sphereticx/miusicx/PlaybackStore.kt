@@ -6,6 +6,7 @@ import android.os.SystemClock
 import android.provider.DocumentsContract
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.UUID
 
 internal data class PlaybackTrack(
     val uri: Uri,
@@ -42,6 +43,8 @@ internal data class PlaybackTrack(
 
 internal class PlaybackStore(context: Context) {
     private val preferences = context.getSharedPreferences("playback", Context.MODE_PRIVATE)
+    private val progress = context.getSharedPreferences("playback_progress", Context.MODE_PRIVATE)
+    private var generation: String? = null
     private var writtenTracks: List<PlaybackTrack>? = null
     private var writtenOrder: List<Int>? = null
     private var writtenIndex = -2
@@ -78,10 +81,15 @@ internal class PlaybackStore(context: Context) {
         val restored = (0 until stored.length()).mapNotNull { indexMap[stored.getInt(it)] }.distinct()
         val order = if (shuffled && restored.size == remaining.size) restored else remaining.values.indices.toList()
         val active = indexMap[preferences.getInt("active", -1)]
+        val basePosition = preferences.getInt("position", 0)
+        val savedGeneration = preferences.getString("generation", null)
+        val position = if (savedGeneration != null && progress.getString("generation", null) == savedGeneration) {
+            progress.getInt("position", basePosition)
+        } else basePosition
         Saved(
             remaining.values.toList(), order, shuffled, repeat,
             active ?: (order.firstOrNull() ?: -1),
-            if (active == null) 0 else preferences.getInt("position", 0).coerceAtLeast(0),
+            if (active == null) 0 else position.coerceAtLeast(0),
         )
     }.getOrNull()
 
@@ -93,11 +101,23 @@ internal class PlaybackStore(context: Context) {
         if (timingOnly && now - lastPositionSave < CHECKPOINT_MS) return
         val queueChanged = tracks !== writtenTracks
         val orderChanged = order.indices !== writtenOrder
-        if (!synchronous && !queueChanged && !orderChanged && index == writtenIndex &&
-            position == writtenPosition && order.repeat == writtenMode && order.shuffled == writtenShuffle
-        ) return
+        if (!queueChanged && !orderChanged && index == writtenIndex &&
+            order.repeat == writtenMode && order.shuffled == writtenShuffle
+        ) {
+            if (position == writtenPosition && !synchronous) return
+            // SharedPreferences serializes its entire XML file on each disk write.
+            val checkpoint = progress.edit().putString("generation", generation).putInt("position", position)
+            if (synchronous) checkpoint.commit() else checkpoint.apply()
+            writtenPosition = position
+            lastPositionSave = now
+            return
+        }
 
+        // Publish the new queue state and its fallback position atomically. A checkpoint
+        // for another active track or a partially persisted update must never override it.
+        generation = UUID.randomUUID().toString()
         val edit = preferences.edit()
+            .putString("generation", generation)
             .putInt("active", index)
             .putInt("position", position)
             .putString("repeat", order.repeat.name)

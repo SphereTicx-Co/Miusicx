@@ -5,7 +5,10 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:miusicx/app/miusicx_app.dart';
 import 'package:miusicx/features/library/data/android_music_library.dart';
+import 'package:miusicx/features/library/domain/library_activity.dart';
+import 'package:miusicx/features/library/domain/library_catalog.dart';
 import 'package:miusicx/features/library/domain/library_scan.dart';
+import 'package:miusicx/features/library/domain/local_track.dart';
 
 const _channel = MethodChannel('com.sphereticx.miusicx/music_library');
 const _tree = 'content://provider/tree/music';
@@ -28,6 +31,39 @@ void _mock(Future<Object?> Function(MethodCall) handler) {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('el catálogo reutiliza agrupaciones y actualiza las colecciones tras una escucha', () {
+    final songs = List.generate(
+      5000,
+      (i) => LocalTrack(
+        id: 'id$i',
+        uri: Uri.parse('content://provider/document/$i'),
+        title: 'Pista $i',
+        artist: i.isEven ? ' Artista ' : 'ARTISTA',
+        album: null,
+        duration: null,
+      ),
+    );
+    final catalog = LibraryCatalog(songs);
+    final artists = catalog.artists;
+    expect(artists.single.songs, orderedEquals(songs));
+    final before = catalog.collections(const LibraryActivity());
+    expect(before.popular, isEmpty);
+    final updated = LibraryActivity(
+      tracks: {songs.last.id: (added: 1000, played: 2000, plays: 1)},
+      favorites: {songs.first.id},
+    );
+    final after = catalog.collections(updated);
+    expect(after.recent, [songs.last]);
+    expect(after.added, [songs.last]);
+    expect(after.popular, [songs.last]);
+    expect(after.favorites, [songs.first]);
+    expect(catalog.collections(updated).popular, same(after.popular));
+    expect(catalog.artists, same(artists));
+    final rescanned = LibraryCatalog([songs.first]).collections(updated);
+    expect(rescanned.popular, isEmpty);
+    expect(rescanned.favorites, [songs.first]);
+  });
 
   testWidgets(
     'la búsqueda local encuentra títulos con tildes desde Biblioteca',

@@ -18,6 +18,9 @@ internal class SafMusicLibrary(
     private val folderKey = "saf_folders"
     private val readFlag = Intent.FLAG_GRANT_READ_URI_PERMISSION
     private val metadata = LibraryTagCache(context)
+    private var availableIds: Set<String> = emptySet()
+
+    fun activity() = LibraryActivityStore.of(context).snapshot(availableIds)
 
     private fun selectedFolders() = preferences.getStringSet(folderKey, emptySet()).orEmpty()
 
@@ -63,12 +66,8 @@ internal class SafMusicLibrary(
             mapOf("uri" to selected, "name" to name, "status" to status)
         }
         metadata.retain(tracks.keys)
-        val activity = runCatching {
-            LibraryActivityStore.of(context).let {
-                it.register(tracks.keys)
-                it.snapshot()
-            }
-        }.getOrNull()
+        availableIds = tracks.keys.toHashSet()
+        val activity = runCatching { LibraryActivityStore.of(context).scanSnapshot(availableIds) }.getOrNull()
         return mapOf(
             "folders" to folders,
             "activity" to (activity ?: emptyMap<String, Any>()),

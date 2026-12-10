@@ -6,6 +6,7 @@ import '../../../app/theme/inferno_widgets.dart';
 import '../../playback/presentation/mini_player.dart';
 import '../../playback/presentation/playback_controller.dart';
 import '../domain/library_scan.dart';
+import '../domain/library_catalog.dart';
 import '../domain/local_track.dart';
 import 'collection_widgets.dart';
 import 'library_controller.dart';
@@ -188,14 +189,14 @@ class LibraryOverview extends StatelessWidget {
   const LibraryOverview({
     super.key,
     required this.result,
-    required this.tracks,
+    required this.catalog,
     required this.controller,
     required this.playback,
     this.onFolders,
   });
 
   final LibraryScan? result;
-  final List<LocalTrack> tracks;
+  final LibraryCatalog catalog;
   final LibraryController controller;
   final PlaybackController playback;
   final VoidCallback? onFolders;
@@ -217,42 +218,19 @@ class LibraryOverview extends StatelessWidget {
     );
   }
 
-  List<LocalTrack> _favorites() {
-    final ids = controller.activity.value.favorites;
-    return [
-      for (final track in tracks)
-        if (ids.contains(track.id)) track,
-    ];
-  }
+  LibraryCollections get _collections =>
+      catalog.collections(controller.activity.value);
 
   @override
   Widget build(BuildContext context) {
     final typography = Theme.of(context).textTheme;
     final folders = result?.folders.length;
     final songs = result?.tracks.length;
-    final activity = controller.activity.value;
-    final added = activity.recentlyAdded(tracks);
-    final popular = activity.mostPlayed(tracks);
-    final favorites = _favorites();
-    final artists = <String, ({String name, List<LocalTrack> songs})>{};
-    for (final track in tracks) {
-      final tag = track.artist?.trim();
-      final display =
-          tag == null || tag.isEmpty || tag.toLowerCase() == '<unknown>'
-          ? 'Artista desconocido'
-          : tag;
-      artists
-          .putIfAbsent(display.toLowerCase(), () => (name: display, songs: []))
-          .songs
-          .add(track);
-    }
-    final sortedArtists = artists.values.toList()
-      ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
-    void openAdded() => _open(
-      context,
-      'Añadidas recientemente',
-      () => controller.activity.value.recentlyAdded(tracks),
-    );
+    final collections = _collections;
+    final added = collections.added;
+    final sortedArtists = catalog.artists;
+    void openAdded() =>
+        _open(context, 'Añadidas recientemente', () => _collections.added);
     final tiles = <(IconData, String, String?, VoidCallback?)>[
       (
         LucideIcons.folder,
@@ -312,12 +290,8 @@ class LibraryOverview extends StatelessWidget {
       (
         LucideIcons.chartNoAxesCombined,
         'Más escuchadas',
-        songCount(popular.length),
-        () => _open(
-          context,
-          'Más escuchadas',
-          () => controller.activity.value.mostPlayed(tracks),
-        ),
+        songCount(collections.popular.length),
+        () => _open(context, 'Más escuchadas', () => _collections.popular),
       ),
       (
         LucideIcons.clock,
@@ -421,9 +395,10 @@ class LibraryOverview extends StatelessWidget {
               child: ListTile(
                 leading: const Icon(LucideIcons.heart),
                 title: const Text('Favoritas'),
-                subtitle: Text(songCount(favorites.length)),
+                subtitle: Text(songCount(collections.favorites.length)),
                 trailing: const Icon(LucideIcons.chevronRight, size: 18),
-                onTap: () => _open(context, 'Favoritas', _favorites),
+                onTap: () =>
+                    _open(context, 'Favoritas', () => _collections.favorites),
               ),
             ),
           ),

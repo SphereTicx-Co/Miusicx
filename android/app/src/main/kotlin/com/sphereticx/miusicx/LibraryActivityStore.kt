@@ -16,27 +16,28 @@ internal class LibraryActivityStore private constructor(context: Context) :
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
 
-    fun register(ids: Collection<String>) {
+    fun scanSnapshot(ids: Set<String>): Map<String, Any> {
         val db = writableDatabase
         db.beginTransaction()
         try {
-            val existing = db.rawQuery("SELECT id FROM tracks WHERE added IS NOT NULL", null).use { rows ->
-                buildSet { while (rows.moveToNext()) add(rows.getString(0)) }
-            }
+            val tracks = readTracks(db, ids)
             val added = System.currentTimeMillis()
             db.compileStatement(
                 "INSERT OR IGNORE INTO tracks (id, added) VALUES (?, ?)",
             ).use { insert ->
                 for (id in ids) {
-                    if (id in existing) continue
+                    val row = tracks[id]
+                    if (row?.get(0) != null) continue
                     insert.bindString(1, id)
                     insert.bindLong(2, added)
                     if (insert.executeInsert() == -1L) {
                         db.execSQL("UPDATE tracks SET added = ? WHERE id = ? AND added IS NULL", arrayOf<Any>(added, id))
                     }
+                    tracks[id] = listOf(added, row?.get(1), row?.get(2) ?: 0L)
                 }
             }
             db.setTransactionSuccessful()
+            return mapOf("tracks" to tracks, "favorites" to favoriteIds().toList())
         } finally {
             db.endTransaction()
         }
@@ -68,19 +69,23 @@ internal class LibraryActivityStore private constructor(context: Context) :
         favorites.edit().putStringSet("tracks", if (enabled) ids + id else ids - id).apply()
     }
 
-    fun snapshot(): Map<String, Any> {
-        val tracks = readableDatabase.rawQuery("SELECT id, added, played, plays FROM tracks", null).use { cursor ->
-            buildMap {
-                while (cursor.moveToNext()) {
-                    put(cursor.getString(0), listOf(
-                        if (cursor.isNull(1)) null else cursor.getLong(1),
-                        if (cursor.isNull(2)) null else cursor.getLong(2),
-                        cursor.getLong(3),
-                    ))
-                }
+    fun snapshot(ids: Set<String>): Map<String, Any> =
+        mapOf("tracks" to readTracks(readableDatabase, ids), "favorites" to favoriteIds().toList())
+
+    private fun readTracks(db: SQLiteDatabase, ids: Set<String>): MutableMap<String, List<Long?>> {
+        val tracks = HashMap<String, List<Long?>>()
+        if (ids.isEmpty()) return tracks
+        db.rawQuery("SELECT id, added, played, plays FROM tracks", null).use { cursor ->
+            while (cursor.moveToNext()) {
+                val id = cursor.getString(0)
+                if (id in ids) tracks[id] = listOf(
+                    if (cursor.isNull(1)) null else cursor.getLong(1),
+                    if (cursor.isNull(2)) null else cursor.getLong(2),
+                    cursor.getLong(3),
+                )
             }
         }
-        return mapOf("tracks" to tracks, "favorites" to favoriteIds().toList())
+        return tracks
     }
 
     private fun key(uri: Uri): String =

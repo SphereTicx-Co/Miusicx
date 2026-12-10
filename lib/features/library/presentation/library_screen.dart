@@ -12,6 +12,7 @@ import '../../playback/presentation/playback_controller.dart';
 import '../../playlists/presentation/playlist_controller.dart';
 import '../../playlists/presentation/playlists_view.dart';
 import '../data/library_artwork.dart';
+import '../domain/library_catalog.dart';
 import '../domain/library_scan.dart';
 import '../domain/local_track.dart';
 import 'collection_widgets.dart';
@@ -33,7 +34,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
   final _playlists = PlaylistController();
   var _destination = InfernoDestination.home;
   LibraryScan? _coverSource;
-  List<LocalTrack> _songs = const [];
+  var _catalog = LibraryCatalog(const []);
+  List<LocalTrack> get _songs => _catalog.tracks;
   final _alphabetIndex = <String, int>{};
   List<String> _letters = const [];
   List<MusicAlbum>? _albums;
@@ -51,7 +53,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       _alphabetIndex.putIfAbsent(letter, () => i);
     }
     _letters = _alphabetIndex.keys.toList()..sort();
-    _songs = [for (final entry in ordered) entry.track];
+    _catalog = LibraryCatalog([for (final entry in ordered) entry.track]);
     _albums = null;
   }
 
@@ -141,7 +143,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
           actions: [
             IconButton(
               tooltip: 'Buscar música',
-              onPressed: _search,
+              onPressed: result == null || _controller.busy ? null : _search,
               icon: const Icon(LucideIcons.search, size: 21),
             ),
             IconButton(
@@ -179,7 +181,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
               result: result,
               controller: _controller,
               playback: _playback,
-              tracks: result == null ? const [] : _songs,
+              catalog: result == null ? LibraryCatalog(const []) : _catalog,
               onFolders: _controller.busy ? null : _showSettings,
             ),
           },
@@ -215,11 +217,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
     }
 
     final tracks = _songs;
-    final activity = _controller.activity.value;
-    final recent = activity.recentlyPlayed(tracks);
+    final collections = _catalog.collections(_controller.activity.value);
+    final recent = collections.recent;
     final shown = switch (_filter) {
       _HomeFilter.recent => recent,
-      _HomeFilter.mostPlayed => activity.mostPlayed(tracks),
+      _HomeFilter.mostPlayed => collections.popular,
       _HomeFilter.all => result.tracks,
       _HomeFilter.alphabetic => tracks,
     };

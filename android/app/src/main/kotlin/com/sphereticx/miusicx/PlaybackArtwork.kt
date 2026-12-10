@@ -30,13 +30,14 @@ internal class PlaybackArtwork(
     val year get() = image?.year
     val originalAvailable get() = image?.original != null
 
-    fun bytesFor(source: String?): ByteArray? = image?.thumbnail?.bytes?.takeIf { uri?.toString() == source }
-
-    fun originalFor(source: String?): Map<String, Any>? {
-        if (uri?.toString() != source) return null
-        val current = image ?: return null
-        val bytes = current.original ?: return null
-        return mapOf("bytes" to bytes, "colors" to current.palette)
+    fun reply(source: String?, original: Boolean, send: (Any?) -> Unit) {
+        // Capture the current selection on the main thread. Encoding the immutable
+        // bytes in Flutter's method envelope can then run on the artwork worker.
+        val current = image?.takeIf { uri?.toString() == source }
+        val value = if (original) {
+            current?.original?.let { mapOf("bytes" to it, "colors" to current.palette) }
+        } else current?.thumbnail?.bytes
+        if (value == null) send(null) else executor.execute { send(value) }
     }
 
     fun select(source: Uri?) {

@@ -21,7 +21,7 @@ internal class LocalPlaybackChannel(
     private val waiting = mutableListOf<(PlaybackService?) -> Unit>()
     private var service: PlaybackService? = null
     private var sink: EventChannel.EventSink? = null
-    private var closed = false
+    @Volatile private var closed = false
     private var bindingFailed = false
     private val stateListener: (PlaybackSnapshot) -> Unit = { sink?.success(it.toMessage()) }
     private val bound: Boolean
@@ -33,14 +33,14 @@ internal class LocalPlaybackChannel(
                 whenReady { if (it == null) result.error("player_unavailable", null, null) else result.success(null) }
                 return@setMethodCallHandler
             }
-            if (call.method == "artwork") {
+            if (call.method == "artwork" || call.method == "originalArtwork") {
                 val uri = call.argument<String>("uri")
-                whenReady { result.success(it?.artworkBytes(uri)) }
-                return@setMethodCallHandler
-            }
-            if (call.method == "originalArtwork") {
-                val uri = call.argument<String>("uri")
-                whenReady { result.success(it?.originalArtwork(uri)) }
+                whenReady { target ->
+                    if (target == null) result.success(null)
+                    else target.replyArtwork(uri, call.method == "originalArtwork") {
+                        if (!closed) result.success(it)
+                    }
+                }
                 return@setMethodCallHandler
             }
             if (call.method == "queue") {

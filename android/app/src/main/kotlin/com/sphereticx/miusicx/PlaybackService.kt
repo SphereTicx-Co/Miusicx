@@ -145,9 +145,8 @@ class PlaybackService : Service() {
         listeners.remove(listener)
     }
 
-    internal fun artworkBytes(uri: String?): ByteArray? = artwork.bytesFor(uri)
-
-    internal fun originalArtwork(uri: String?): Map<String, Any>? = artwork.originalFor(uri)
+    internal fun replyArtwork(uri: String?, original: Boolean, send: (Any?) -> Unit) =
+        artwork.reply(uri, original, send)
 
     internal fun readQueue(callback: (List<Map<String, String?>>) -> Unit) = engine.readQueue(callback)
 

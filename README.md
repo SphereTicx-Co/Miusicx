@@ -42,6 +42,6 @@ La firma de distribución usa las variables `MIUSICX_RELEASE_STORE`, `MIUSICX_RE
 
 ## Estado
 
-Primera versión del reproductor para Android. El historial de versiones está en [CHANGELOG.md](CHANGELOG.md).
+Aplicación Android en desarrollo activo. El historial de versiones está en [CHANGELOG.md](CHANGELOG.md).
 
 Desarrollado por [SphereTicx](https://github.com/SphereTicx-Co).

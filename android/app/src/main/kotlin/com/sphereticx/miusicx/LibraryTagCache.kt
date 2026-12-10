@@ -2,7 +2,6 @@ package com.sphereticx.miusicx
 
 import android.content.Context
 import android.util.AtomicFile
-import android.util.LruCache
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -10,18 +9,21 @@ import java.io.File
 /** Rebuildable index, confined to the SAF worker. Folder grants are checked by the scanner. */
 internal class LibraryTagCache(context: Context) {
     private val file = AtomicFile(File(context.cacheDir, "library_tags_v1.json"))
-    private val entries = LruCache<String, Entry>(4096)
+    private val entries = HashMap<String, Entry>()
     private var loaded = false
     private var dirty = false
 
     private data class Entry(val modified: Long, val size: Long, val tags: Map<String, Any?>)
 
     fun read(id: String, modified: Long, size: Long): Map<String, Any?>? =
-        entries.get(id)?.takeIf { modified > 0 && size >= 0 && it.modified == modified && it.size == size }?.tags
+        entries[id]?.takeIf { modified > 0 && size >= 0 && it.modified == modified && it.size == size }?.tags
 
     fun add(id: String, modified: Long, size: Long, tags: Map<String, Any?>) {
         if (modified <= 0 || size < 0 || tags.isEmpty()) return
-        entries.put(id, Entry(modified, size, tags))
+        // A sequential SAF scan larger than the budget must not evict all of the
+        // warm entries before reaching them. Uncached documents remain playable.
+        if (entries.size >= MAX_ENTRIES && id !in entries) return
+        entries[id] = Entry(modified, size, tags)
         dirty = true
     }
 
@@ -30,7 +32,7 @@ internal class LibraryTagCache(context: Context) {
         loaded = true
         runCatching {
             val stored = JSONArray(file.readFully().toString(Charsets.UTF_8))
-            for (index in 0 until stored.length()) {
+            for (index in 0 until minOf(stored.length(), MAX_ENTRIES)) {
                 val row = stored.getJSONObject(index)
                 val tags = row.getJSONObject("tags")
                 entries.put(
@@ -41,22 +43,17 @@ internal class LibraryTagCache(context: Context) {
                     ),
                 )
             }
-        }.onFailure { entries.evictAll() }
+        }.onFailure { entries.clear() }
     }
 
     fun retain(ids: Set<String>) {
-        for (id in entries.snapshot().keys) {
-            if (id !in ids) {
-                entries.remove(id)
-                dirty = true
-            }
-        }
+        if (entries.keys.retainAll(ids)) dirty = true
     }
 
     fun save() {
         if (!dirty) return
         val rows = JSONArray()
-        for ((id, entry) in entries.snapshot()) {
+        for ((id, entry) in entries) {
             rows.put(JSONObject().put("id", id).put("modified", entry.modified)
                 .put("size", entry.size).put("tags", JSONObject(entry.tags)))
         }
@@ -71,5 +68,9 @@ internal class LibraryTagCache(context: Context) {
                 throw error
             }
         }
+    }
+
+    private companion object {
+        const val MAX_ENTRIES = 4096
     }
 }

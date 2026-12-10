@@ -26,9 +26,7 @@ internal class MusicLibraryChannel(
         channel.setMethodCallHandler { call, result ->
             when (call.method) {
                 "scan" -> runAsync(result, "scan_failed", onSuccess = library::saveTagCache) { library.scan() }
-                "activity" -> runAsync(result, "activity_failed") {
-                    LibraryActivityStore.of(activity.applicationContext).snapshot()
-                }
+                "activity" -> runAsync(result, "activity_failed", work = library::activity)
                 "artwork" -> {
                     val uri = call.argument<String>("uri")?.let(Uri::parse)
                     val sharp = call.argument<Boolean>("sharp") == true
