@@ -1,0 +1,47 @@
+<p align="center">
+  <img src="assets/branding/miusicx_mark.webp" alt="Logotipo de Miusicx" width="96">
+</p>
+
+# Miusicx
+
+Reproductor de música local de **SphereTicx** para Android. Organiza y escucha tu biblioteca sin conexión desde las carpetas que autorices.
+
+![Android 7.0 o posterior](https://img.shields.io/badge/Android-7.0%2B-3DDC84)
+![Flutter](https://img.shields.io/badge/Flutter-Dart-02569B)
+
+## Características
+
+- Biblioteca local por carpetas, álbumes y artistas, con búsqueda por título, artista o álbum.
+- Reproducción en segundo plano con controles en la notificación y la pantalla de bloqueo.
+- Cola de reproducción, modo aleatorio, repetición y restauración de la sesión.
+- Listas manuales, favoritos, historial de escuchas y canciones añadidas recientemente.
+- Carátulas incrustadas, minirreproductor e interfaz oscura Inferno.
+
+## Descarga
+
+La compilación oficial está disponible para **Android ARM64**. Descarga el APK desde [GitHub Releases](https://github.com/SphereTicx-Co/Miusicx/releases).
+
+## Desarrollo
+
+El proyecto usa Flutter, Dart, Kotlin y las API de Android. Necesitas Flutter con Dart 3.14 o posterior, el SDK de Android, Java 17 o posterior y ADB.
+
+```sh
+flutter pub get
+flutter analyze
+flutter test
+flutter run
+```
+
+Para compilar un APK ARM64 en modo release:
+
+```sh
+flutter build apk --release --target-platform android-arm64 --split-per-abi
+```
+
+La firma de distribución usa las variables `MIUSICX_RELEASE_STORE`, `MIUSICX_RELEASE_ALIAS` y `MIUSICX_RELEASE_PASSWORD`. La clave PKCS#12 debe guardarse fuera del repositorio. Con el APK firmado puedes instalarlo mediante `adb install -r <archivo.apk>`.
+
+## Estado
+
+Primera versión del reproductor para Android. El historial de versiones está en [CHANGELOG.md](CHANGELOG.md).
+
+Desarrollado por [SphereTicx](https://github.com/SphereTicx-Co).

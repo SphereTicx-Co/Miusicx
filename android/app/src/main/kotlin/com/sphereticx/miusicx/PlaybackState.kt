@@ -1,0 +1,76 @@
+package com.sphereticx.miusicx
+
+import android.net.Uri
+import java.util.Locale
+
+internal enum class PlaybackStatus {
+    IDLE, LOADING, PLAYING, PAUSED, STOPPED, COMPLETED, ERROR,
+}
+
+internal data class PlaybackSnapshot(
+    val revision: Long = 0,
+    val status: PlaybackStatus = PlaybackStatus.IDLE,
+    val uri: Uri? = null,
+    val title: String? = null,
+    val artist: String? = null,
+    val album: String? = null,
+    val year: Int? = null,
+    val favorite: Boolean = false,
+    val statisticsRevision: Long = 0,
+    val activityRevision: Long = 0,
+    val queueRevision: Int = 0,
+    val index: Int = -1,
+    val count: Int = 0,
+    val canPrevious: Boolean = false,
+    val canNext: Boolean = false,
+    val repeat: RepeatMode = RepeatMode.OFF,
+    val shuffled: Boolean = false,
+    val position: Int = 0,
+    val duration: Int = 0,
+    val awaitingFocus: Boolean = false,
+    val artworkAvailable: Boolean = false,
+    val originalArtworkAvailable: Boolean = false,
+    val error: String? = null,
+) {
+    fun toMessage() = mapOf(
+        "status" to status.name.lowercase(Locale.ROOT),
+        "title" to title,
+        "artist" to artist,
+        "album" to album,
+        "year" to year,
+        "favorite" to favorite,
+        "activityRevision" to activityRevision,
+        "queueRevision" to queueRevision,
+        "trackUri" to uri?.toString(),
+        "artworkAvailable" to artworkAvailable,
+        "originalArtworkAvailable" to originalArtworkAvailable,
+        "hasTrack" to (uri != null),
+        "index" to index,
+        "count" to count,
+        "canPrevious" to canPrevious,
+        "canNext" to canNext,
+        "repeat" to repeat.name.lowercase(Locale.ROOT),
+        "shuffled" to shuffled,
+        "positionMs" to position,
+        "durationMs" to duration,
+        "awaitingFocus" to awaitingFocus,
+        "error" to error,
+    )
+}
+
+internal sealed interface PlaybackCommand {
+    data class PlayQueue(
+        val tracks: List<Map<String, String?>>,
+        val index: Int,
+        val shuffled: Boolean? = null,
+    ) : PlaybackCommand
+    data class Seek(val milliseconds: Int) : PlaybackCommand
+    data class ForgetTree(val uri: String) : PlaybackCommand
+    data class Repeat(val mode: RepeatMode) : PlaybackCommand
+    data class Shuffle(val enabled: Boolean) : PlaybackCommand
+    data object Pause : PlaybackCommand
+    data object Resume : PlaybackCommand
+    data object Stop : PlaybackCommand
+    data object Previous : PlaybackCommand
+    data object Next : PlaybackCommand
+}

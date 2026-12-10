@@ -1,0 +1,109 @@
+import 'package:flutter/services.dart';
+
+import '../../library/domain/local_track.dart';
+import '../domain/playback_state.dart';
+
+class AndroidPlayback {
+  const AndroidPlayback();
+
+  static const _commands = MethodChannel('com.sphereticx.miusicx/playback');
+  static const _events = EventChannel('com.sphereticx.miusicx/playback_state');
+
+  Future<void> connect() => _commands.invokeMethod<void>('connect');
+
+  Stream<PlaybackState> get states => _events.receiveBroadcastStream().map((
+    event,
+  ) {
+    final data = event as Map<Object?, Object?>;
+    return PlaybackState(
+      status: PlaybackStatus.values.byName(data['status'] as String),
+      title: data['title'] as String?,
+      artist: data['artist'] as String?,
+      album: data['album'] as String?,
+      year: data['year'] as int?,
+      favorite: data['favorite'] == true,
+      activityRevision: data['activityRevision'] as int? ?? 0,
+      queueRevision: data['queueRevision'] as int? ?? 0,
+      trackUri: data['trackUri'] as String?,
+      artworkAvailable: data['artworkAvailable'] == true,
+      originalArtworkAvailable: data['originalArtworkAvailable'] == true,
+      hasTrack: data['hasTrack'] as bool,
+      index: data['index'] as int,
+      count: data['count'] as int,
+      canPrevious: data['canPrevious'] == true,
+      canNext: data['canNext'] == true,
+      repeat: PlaybackRepeat.values.byName(data['repeat'] as String? ?? 'off'),
+      shuffled: data['shuffled'] == true,
+      position: Duration(milliseconds: data['positionMs'] as int),
+      duration: Duration(milliseconds: data['durationMs'] as int),
+      awaitingFocus: data['awaitingFocus'] == true,
+      error: data['error'] as String?,
+    );
+  });
+
+  Future<void> playQueue(
+    List<LocalTrack> tracks,
+    int index, {
+    bool? shuffled,
+  }) => _commands.invokeMethod<void>('playQueue', {
+    'index': index,
+    'shuffled': ?shuffled,
+    'tracks': [
+      for (final track in tracks)
+        {
+          'uri': track.uri.toString(),
+          'title': track.title,
+          'artist': track.artist,
+          'album': track.album,
+          'year': track.year?.toString(),
+          'durationMs': track.duration?.inMilliseconds.toString(),
+        },
+    ],
+  });
+
+  Future<void> pause() => _commands.invokeMethod<void>('pause');
+  Future<void> resume() => _commands.invokeMethod<void>('resume');
+  Future<void> stop() => _commands.invokeMethod<void>('stop');
+  Future<void> previous() => _commands.invokeMethod<void>('previous');
+  Future<void> next() => _commands.invokeMethod<void>('next');
+  Future<void> seek(Duration position) => _commands.invokeMethod<void>('seek', {
+    'milliseconds': position.inMilliseconds,
+  });
+  Future<void> repeat(PlaybackRepeat mode) =>
+      _commands.invokeMethod<void>('repeat', {'mode': mode.name});
+  Future<void> shuffle(bool enabled) =>
+      _commands.invokeMethod<void>('shuffle', {'enabled': enabled});
+  Future<Uint8List?> artwork(String uri) =>
+      _commands.invokeMethod<Uint8List>('artwork', {'uri': uri});
+
+  Future<PlaybackArtwork?> originalArtwork(String uri) async {
+    final data = await _commands.invokeMapMethod<String, Object?>(
+      'originalArtwork',
+      {'uri': uri},
+    );
+    final bytes = data?['bytes'] as Uint8List?;
+    return bytes == null
+        ? null
+        : PlaybackArtwork(
+            bytes,
+            (data!['colors'] as List<Object?>).cast<int>(),
+          );
+  }
+
+  Future<List<PlaybackQueueItem>> readQueue() async {
+    final rows = await _commands.invokeListMethod<Map<Object?, Object?>>(
+      'queue',
+    );
+    return [
+      for (final row in rows ?? const [])
+        PlaybackQueueItem(
+          row['title'] as String?,
+          row['artist'] as String?,
+          uri: row['uri'] is String ? Uri.tryParse(row['uri'] as String) : null,
+        ),
+    ];
+  }
+
+  Future<void> favorite(String uri, bool enabled) => _commands
+      .invokeMethod<void>('favorite', {'uri': uri, 'enabled': enabled});
+}

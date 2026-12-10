@@ -1,0 +1,243 @@
+import 'dart:async';
+
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:miusicx/app/miusicx_app.dart';
+import 'package:miusicx/features/library/data/android_music_library.dart';
+import 'package:miusicx/features/library/domain/library_scan.dart';
+
+const _channel = MethodChannel('com.sphereticx.miusicx/music_library');
+const _tree = 'content://provider/tree/music';
+const _folder = {'uri': _tree, 'name': 'Música', 'status': 'ready'};
+const _track = {
+  'id': 'content://provider/document/song',
+  'uri': 'content://provider/tree/music/document/song',
+  'title': 'Canción de prueba',
+  'artist': 'Artista de prueba',
+  'album': 'Álbum de prueba',
+  'durationMs': 64000,
+};
+
+void _mock(Future<Object?> Function(MethodCall) handler) {
+  final messenger =
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+  messenger.setMockMethodCallHandler(_channel, handler);
+  addTearDown(() => messenger.setMockMethodCallHandler(_channel, null));
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  testWidgets(
+    'la búsqueda local encuentra títulos con tildes desde Biblioteca',
+    (tester) async {
+      _mock((call) async {
+        if (call.method == 'artwork') return null;
+        return {
+          'folders': [_folder],
+          'tracks': [_track],
+        };
+      });
+
+      await tester.pumpWidget(const MiusicxApp());
+      await tester.pumpAndSettle();
+      expect(find.text('Escuchadas recientemente'), findsNothing);
+      await tester.tap(find.text('Biblioteca'));
+      await tester.pumpAndSettle();
+      expect(find.text('Carpetas locales'), findsOneWidget);
+      expect(find.text('Artistas'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Buscar música'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(EditableText), 'cancion prueba');
+      await tester.pumpAndSettle();
+      expect(find.text('Canción de prueba'), findsOneWidget);
+    },
+  );
+
+  test(
+    'lee la actividad, une favoritos por ID y filtra pistas no disponibles',
+    () async {
+      _mock(
+        (_) async => {
+          'folders': [_folder],
+          'tracks': [_track],
+          'activity': {
+            'tracks': {
+              _track['id']: [1000, 2000, 2],
+              'fuera-de-la-biblioteca': [3000, 4000, 5],
+            },
+            'favorites': [_track['id']],
+          },
+        },
+      );
+
+      final scan = await const AndroidMusicLibrary().scan();
+      final track = scan.tracks.single;
+      expect(scan.activity.recentlyAdded(scan.tracks), [track]);
+      expect(scan.activity.recentlyPlayed(scan.tracks), [track]);
+      expect(scan.activity.mostPlayed(scan.tracks), [track]);
+      expect(scan.activity.favorites, {track.id});
+    },
+  );
+
+  test('lee metadatos y conserva un ID distinto de la URI del árbol', () async {
+    _mock(
+      (_) async => {
+        'folders': [_folder],
+        'tracks': [_track],
+      },
+    );
+
+    final result = await const AndroidMusicLibrary().scan();
+    final track = result.tracks.single;
+    expect(result.folders.single.status, FolderStatus.ready);
+    expect(track.id, _track['id']);
+    expect(track.uri.toString(), _track['uri']);
+    expect(track.title, _track['title']);
+    expect(track.artist, _track['artist']);
+    expect(track.album, _track['album']);
+    expect(track.duration, const Duration(seconds: 64));
+  });
+
+  testWidgets(
+    'la bienvenida espera la selección y permite cancelar el selector',
+    (tester) async {
+      final methods = <String>[];
+      var selected = false;
+      _mock((call) async {
+        if (call.method == 'artwork') return null;
+        methods.add(call.method);
+        if (call.method == 'pickFolder') return selected;
+        return {
+          'folders': selected ? [_folder] : const <Object?>[],
+          'tracks': selected ? [_track] : const <Object?>[],
+        };
+      });
+
+      await tester.pumpWidget(const MiusicxApp());
+      await tester.pumpAndSettle();
+      expect(find.text('Bienvenido a Miusicx'), findsOneWidget);
+      expect(methods, ['scan']);
+
+      await tester.tap(find.text('Seleccionar carpeta'));
+      await tester.pumpAndSettle();
+      expect(find.text('Bienvenido a Miusicx'), findsOneWidget);
+      expect(methods, ['scan', 'pickFolder']);
+
+      selected = true;
+      await tester.tap(find.text('Seleccionar carpeta'));
+      await tester.pumpAndSettle();
+      expect(methods, ['scan', 'pickFolder', 'pickFolder', 'scan']);
+      expect(find.text('Canción de prueba'), findsOneWidget);
+      expect(find.text('Artista de prueba'), findsOneWidget);
+      expect(find.text('1:04'), findsOneWidget);
+    },
+  );
+
+  testWidgets('Ajustes reescanea las carpetas y elimina solo la selección', (
+    tester,
+  ) async {
+    var hasFolder = true;
+    var scans = 0;
+    _mock((call) async {
+      if (call.method == 'removeFolder') {
+        expect(call.arguments, {'uri': _tree});
+        hasFolder = false;
+        return null;
+      }
+      expect(call.method, 'scan');
+      scans++;
+      return {
+        'folders': hasFolder ? [_folder] : const <Object?>[],
+        'tracks': hasFolder ? [_track] : const <Object?>[],
+      };
+    });
+
+    await tester.pumpWidget(const MiusicxApp());
+    await tester.pumpAndSettle();
+    expect(find.text('Canción de prueba'), findsOneWidget);
+    await tester.tap(find.byTooltip('Ajustes'));
+    await tester.pumpAndSettle();
+    expect(find.text('Carpetas musicales'), findsOneWidget);
+
+    await tester.tap(find.text('Volver a escanear'));
+    await tester.pumpAndSettle();
+    expect(scans, 2);
+
+    await tester.tap(find.byTooltip('Quitar Música'));
+    await tester.pumpAndSettle();
+    expect(scans, 3);
+    expect(find.text('Aún no has añadido carpetas.'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('Bienvenido a Miusicx'), findsOneWidget);
+    expect(find.text('Canción de prueba'), findsNothing);
+  });
+
+  testWidgets('distingue una carpeta sin acceso de una biblioteca vacía', (
+    tester,
+  ) async {
+    var status = 'unavailable';
+    _mock(
+      (_) async => {
+        'folders': [
+          {..._folder, 'status': status},
+        ],
+        'tracks': const <Object?>[],
+      },
+    );
+
+    await tester.pumpWidget(const MiusicxApp());
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Revisa el acceso a tus carpetas en Ajustes.'),
+      findsOneWidget,
+    );
+    await tester.tap(find.byTooltip('Ajustes'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Sin acceso. Vuelve a añadir la carpeta.'),
+      findsOneWidget,
+    );
+
+    status = 'ready';
+    await tester.tap(find.text('Volver a escanear'));
+    await tester.pumpAndSettle();
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(
+      find.text('No se encontraron canciones en las carpetas seleccionadas.'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets(
+    'permite reintentar un error y bloquea acciones durante la consulta',
+    (tester) async {
+      final pending = Completer<Object?>();
+      var scans = 0;
+      _mock((_) {
+        if (++scans == 1) {
+          return Future.error(PlatformException(code: 'scan_failed'));
+        }
+        return pending.future;
+      });
+
+      await tester.pumpWidget(const MiusicxApp());
+      await tester.pumpAndSettle();
+      expect(find.text('No se pudieron leer las carpetas.'), findsOneWidget);
+
+      await tester.tap(find.text('Reintentar'));
+      await tester.pump();
+      expect(find.bySemanticsLabel('Buscando canciones'), findsOneWidget);
+      await tester.tap(find.byTooltip('Ajustes'));
+      expect(scans, 2);
+
+      pending.complete({'folders': <Object?>[], 'tracks': <Object?>[]});
+      await tester.pumpAndSettle();
+      expect(find.text('Bienvenido a Miusicx'), findsOneWidget);
+    },
+  );
+}
