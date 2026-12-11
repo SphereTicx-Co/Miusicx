@@ -8,6 +8,7 @@ Reproductor de música local de **SphereTicx** para Android. Organiza y escucha 
 
 ![Android 7.0 o posterior](https://img.shields.io/badge/Android-7.0%2B-3DDC84)
 ![Flutter](https://img.shields.io/badge/Flutter-Dart-02569B)
+[![Licencia GPL v3](https://img.shields.io/badge/Licencia-GPL%20v3-blue)](LICENSE)
 
 ## Características
 
@@ -45,3 +46,13 @@ La firma de distribución usa las variables `MIUSICX_RELEASE_STORE`, `MIUSICX_RE
 Aplicación Android en desarrollo activo. El historial de versiones está en [CHANGELOG.md](CHANGELOG.md).
 
 Desarrollado por [SphereTicx](https://github.com/SphereTicx-Co).
+
+## Licencia
+
+Copyright © 2026 Bryan Jamir Fuentes Casallo.
+
+El código de Miusicx se distribuye bajo la [Licencia Pública General de GNU, únicamente en su versión 3](LICENSE) (`GPL-3.0-only`).
+
+La licencia no concede derechos sobre las marcas Miusicx ni SphereTicx.
+
+Los componentes de terceros conservan sus licencias y avisos, incluidos los de [Inter](assets/fonts/OFL-Inter.txt), [Plus Jakarta Sans](assets/fonts/OFL-PlusJakartaSans.txt) y [Lucide](assets/licenses/Lucide.txt).
