@@ -73,6 +73,13 @@ internal class LocalPlaybackChannel(
                     call.argument<Int>("index") ?: -1,
                     call.argument<Boolean>("shuffled"),
                 )
+                "playQueued" -> PlaybackCommand.PlayQueued(
+                    call.argument<Int>("slot") ?: -1,
+                    call.argument<Int>("queueRevision") ?: -1,
+                )
+                "clearQueue" -> PlaybackCommand.ClearQueue
+                "toggleShuffle" -> PlaybackCommand.ToggleShuffle
+                "cycleRepeat" -> PlaybackCommand.CycleRepeat
                 "pause" -> PlaybackCommand.Pause
                 "resume" -> PlaybackCommand.Resume
                 "stop" -> PlaybackCommand.Stop

@@ -9,14 +9,12 @@ class PlaybackCover extends StatelessWidget {
     required this.bytes,
     required this.size,
     required this.radius,
-    this.original = false,
     this.decodeToSize = false,
   });
 
   final Uint8List? bytes;
   final double size;
   final double radius;
-  final bool original;
   final bool decodeToSize;
 
   @override
@@ -39,12 +37,6 @@ class PlaybackCover extends StatelessWidget {
           color: colors.surface,
           child: image == null
               ? fallback
-              : original
-              ? _OriginalCoverImage(
-                  bytes: image,
-                  size: size,
-                  fallback: fallback,
-                )
               : Image(
                   image: decodeToSize
                       ? ResizeImage(
@@ -64,53 +56,5 @@ class PlaybackCover extends StatelessWidget {
         ),
       ),
     );
-  }
-}
-
-class _OriginalCoverImage extends StatefulWidget {
-  const _OriginalCoverImage({
-    required this.bytes,
-    required this.size,
-    required this.fallback,
-  });
-
-  final Uint8List bytes;
-  final double size;
-  final Widget fallback;
-
-  @override
-  State<_OriginalCoverImage> createState() => _OriginalCoverImageState();
-}
-
-class _OriginalCoverImageState extends State<_OriginalCoverImage> {
-  ResizeImage? _provider;
-
-  @override
-  Widget build(BuildContext context) {
-    final pixels = (widget.size * MediaQuery.devicePixelRatioOf(context))
-        .ceil();
-    final previous = _provider;
-    final source = MemoryImage(widget.bytes);
-    if (previous?.width != pixels || previous?.imageProvider != source) {
-      previous?.evict();
-      _provider = ResizeImage(
-        source,
-        width: pixels,
-        height: pixels,
-        policy: ResizeImagePolicy.fit,
-      );
-    }
-    return Image(
-      image: _provider!,
-      fit: BoxFit.contain,
-      excludeFromSemantics: true,
-      errorBuilder: (_, _, _) => widget.fallback,
-    );
-  }
-
-  @override
-  void dispose() {
-    _provider?.evict();
-    super.dispose();
   }
 }

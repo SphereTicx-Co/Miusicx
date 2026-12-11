@@ -1,7 +1,8 @@
 import 'dart:async';
-
+import 'dart:math' show max, min;
 import 'dart:typed_data';
 
+import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 import 'package:lucide_flutter/lucide_flutter.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -9,6 +10,7 @@ import '../../../app/theme/app_theme.dart';
 import '../../../app/theme/inferno_widgets.dart';
 import '../domain/playback_state.dart';
 import 'playback_controller.dart';
+import 'playback_feature_screens.dart';
 import 'playback_cover.dart';
 import 'playback_queue_sheet.dart';
 
@@ -24,7 +26,9 @@ class NowPlayingScreen extends StatefulWidget {
 class _NowPlayingScreenState extends State<NowPlayingScreen> {
   PlaybackController get _controller => widget.controller;
   Object? _visibleState;
-  PlaybackArtwork? _originalArtwork;
+  Uint8List? _cover;
+  List<int> _colors = const [];
+  final _displayedColors = ValueNotifier<List<int>>(const []);
   String? _artworkUri;
   int _artworkRequest = 0;
 
@@ -42,7 +46,8 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
       oldWidget.controller.removeListener(_onPlayback);
       _artworkUri = null;
       _artworkRequest++;
-      _originalArtwork = null;
+      _cover = null;
+      _colors = const [];
       _controller.addListener(_onPlayback);
       _onPlayback();
     }
@@ -53,9 +58,12 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
     final uri = state.originalArtworkAvailable ? state.trackUri : null;
     if (uri != _artworkUri) {
       _artworkUri = uri;
-      _originalArtwork = null;
       final request = ++_artworkRequest;
       if (uri != null) unawaited(_loadArtwork(uri, request));
+    }
+    if (!state.artworkPending && uri == null) {
+      _cover = _controller.artwork;
+      _colors = const [];
     }
 
     final visible = (
@@ -73,7 +81,8 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
       state.shuffled,
       state.repeat,
       state.count > 0,
-      _originalArtwork?.bytes ?? _controller.artwork,
+      _cover,
+      _colors,
       _controller.error,
     );
     if (visible != _visibleState) {
@@ -82,124 +91,212 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
   }
 
   Future<void> _loadArtwork(String uri, int request) async {
+    PlaybackArtwork? artwork;
     try {
-      final artwork = await _controller.originalArtwork(uri);
-      if (mounted && request == _artworkRequest && artwork != null) {
-        _originalArtwork = artwork;
-        _onPlayback();
-      }
+      artwork = await _controller.originalArtwork(uri);
     } on Exception {
-      // Use the thumbnail and Inferno when the original cannot be read.
+      // A disconnected service may still have a thumbnail available.
+    }
+    if (mounted && request == _artworkRequest) {
+      _cover = artwork?.bytes ?? _controller.artwork;
+      _colors = artwork?.colors ?? const [];
+      _onPlayback();
     }
   }
 
   @override
   void dispose() {
     _controller.removeListener(_onPlayback);
+    _displayedColors.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final colors = _originalArtwork?.colors ?? const <int>[];
-    final tint = colors.isEmpty ? Inferno.red : Color(colors.first);
-    final accent = colors.length > 1
-        ? Color(colors[1])
-        : colors.isEmpty
-        ? Inferno.orange
-        : tint;
     final transition = MediaQuery.disableAnimationsOf(context)
         ? Duration.zero
         : const Duration(milliseconds: 420);
-    return Scaffold(
-      body: Stack(
-        fit: StackFit.expand,
-        children: [
-          RepaintBoundary(
-            child: AnimatedContainer(
-              duration: transition,
-              curve: Curves.easeInOut,
-              decoration: BoxDecoration(
-                gradient: RadialGradient(
-                  center: const Alignment(.16, -.38),
-                  radius: .73,
-                  colors: [
-                    Color.lerp(Inferno.background, tint, .24)!,
-                    Color.lerp(Inferno.background, accent, .10)!,
-                    Inferno.background,
-                  ],
-                  stops: const [0, .57, 1],
-                ),
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: Inferno.chrome.copyWith(
+        statusBarColor: Colors.transparent,
+        systemNavigationBarColor: Colors.transparent,
+        systemStatusBarContrastEnforced: false,
+        systemNavigationBarContrastEnforced: false,
+      ),
+      child: Scaffold(
+        body: Stack(
+          fit: StackFit.expand,
+          children: [
+            RepaintBoundary(
+              child: ValueListenableBuilder(
+                valueListenable: _displayedColors,
+                builder: (context, colors, _) {
+                  final tint = colors.isEmpty
+                      ? Inferno.red
+                      : Color(colors.first);
+                  final accent = colors.length > 1
+                      ? Color(colors[1])
+                      : colors.isEmpty
+                      ? Inferno.orange
+                      : tint;
+                  final blend = Color.lerp(tint, accent, .48)!;
+                  return AnimatedContainer(
+                    duration: transition,
+                    curve: Curves.easeOut,
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: [
+                          Color.lerp(Inferno.background, blend, .29)!,
+                          Color.lerp(Inferno.background, tint, .40)!,
+                          Color.lerp(Inferno.background, accent, .18)!,
+                          Color.lerp(Inferno.background, blend, .31)!,
+                        ],
+                        stops: const [0, .30, .67, 1],
+                      ),
+                    ),
+                  );
+                },
               ),
             ),
-          ),
-          SafeArea(
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                final wide = constraints.maxWidth >= 680;
-                final inset = (constraints.maxWidth * .052).clamp(14.0, 38.0);
-                final compact = constraints.maxHeight < 680;
-                final cover = _CoverStage(
-                  bytes: _originalArtwork?.bytes ?? _controller.artwork,
-                  wide: wide,
-                );
-                final detail = _PlaybackDetail(
-                  controller: _controller,
-                  inset: inset,
-                  compact: compact,
-                );
-                return SingleChildScrollView(
-                  padding: EdgeInsets.only(
-                    top: compact ? 6 : 12,
-                    bottom: compact ? 8 : 14,
-                  ),
-                  child: InfernoWidth(
-                    maxWidth: wide ? 900 : 500,
-                    child: Column(
-                      children: [
-                        Padding(
-                          padding: EdgeInsets.symmetric(horizontal: inset - 4),
-                          child: _PlayerHeader(album: _controller.state.album),
+            SafeArea(
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final width = constraints.maxWidth;
+                  final height = constraints.maxHeight;
+                  final wide = width >= 680 && (width > height || width >= 900);
+                  final contentWidth = min(width, wide ? 860.0 : 510.0);
+                  final inset = (contentWidth * .065).clamp(12.0, 32.0);
+                  final scale = MediaQuery.textScalerOf(context);
+                  final extraText =
+                      max(0.0, scale.scale(22) - 22) +
+                      max(0.0, scale.scale(14) - 14) +
+                      2 * max(0.0, scale.scale(12) - 12);
+                  final coverGap = (height * .052).clamp(14.0, 50.0);
+                  final titleGap = (height * .064).clamp(14.0, 54.0);
+                  final coverSpace = wide
+                      ? height - 88
+                      : height - 330 - coverGap - titleGap - extraText;
+                  final size = min(
+                    wide
+                        ? contentWidth / 2 - 2 * inset
+                        : contentWidth - 2 * inset,
+                    max(wide ? 112.0 : 132.0, coverSpace),
+                  );
+                  final header = Padding(
+                    padding: EdgeInsets.symmetric(
+                      horizontal: max(0, inset - 18),
+                    ),
+                    child: _PlayerHeader(state: _controller.state),
+                  );
+                  final cover = Padding(
+                    padding: EdgeInsets.symmetric(horizontal: inset),
+                    child: Center(
+                      child: RepaintBoundary(
+                        child: _AnimatedCover(
+                          bytes: _cover,
+                          colors: _colors,
+                          onDisplayed: (colors) =>
+                              _displayedColors.value = colors,
+                          size: size,
+                          duration: transition,
                         ),
-                        SizedBox(height: compact ? 12 : 28),
-                        if (wide)
-                          Row(
-                            crossAxisAlignment: CrossAxisAlignment.center,
-                            children: [
-                              Expanded(child: cover),
-                              Expanded(child: detail),
-                            ],
-                          )
-                        else ...[
-                          cover,
-                          SizedBox(height: compact ? 14 : 34),
-                          detail,
-                        ],
+                      ),
+                    ),
+                  );
+                  final details = Padding(
+                    padding: EdgeInsets.symmetric(horizontal: inset),
+                    child: _PlaybackDetail(controller: _controller),
+                  );
+                  final timeline = Padding(
+                    padding: EdgeInsets.symmetric(horizontal: inset),
+                    child: _Timeline(
+                      key: ValueKey(_controller.state.trackUri),
+                      controller: _controller,
+                    ),
+                  );
+                  final controls = Padding(
+                    padding: EdgeInsets.symmetric(
+                      horizontal: max(8, inset - 4),
+                    ),
+                    child: _PlaybackActions(controller: _controller),
+                  );
+
+                  if (wide) {
+                    return SingleChildScrollView(
+                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      child: InfernoWidth(
+                        maxWidth: contentWidth,
+                        child: Column(
+                          children: [
+                            header,
+                            const SizedBox(height: 16),
+                            Row(
+                              children: [
+                                Expanded(child: cover),
+                                Expanded(
+                                  child: Column(
+                                    children: [details, timeline, controls],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  }
+
+                  return InfernoWidth(
+                    maxWidth: contentWidth,
+                    child: CustomScrollView(
+                      slivers: [
+                        SliverFillRemaining(
+                          hasScrollBody: false,
+                          child: Padding(
+                            padding: const EdgeInsets.only(top: 8, bottom: 12),
+                            child: Column(
+                              children: [
+                                header,
+                                SizedBox(height: coverGap),
+                                cover,
+                                SizedBox(height: titleGap),
+                                details,
+                                const Spacer(flex: 2),
+                                timeline,
+                                const Spacer(),
+                                controls,
+                              ],
+                            ),
+                          ),
+                        ),
                       ],
                     ),
-                  ),
-                );
-              },
+                  );
+                },
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
 }
 
 class _PlayerHeader extends StatelessWidget {
-  const _PlayerHeader({this.album});
+  const _PlayerHeader({required this.state});
 
-  final String? album;
+  final PlaybackState state;
 
   @override
   Widget build(BuildContext context) {
     final typography = Theme.of(context).textTheme;
+    final album = state.album;
     return Row(
       children: [
         IconButton(
-          icon: const Icon(LucideIcons.chevronDown),
+          icon: const Icon(LucideIcons.chevronDown, size: 20),
           tooltip: 'Cerrar el reproductor',
           onPressed: () => Navigator.of(context).maybePop(),
         ),
@@ -207,64 +304,174 @@ class _PlayerHeader extends StatelessWidget {
           child: Column(
             children: [
               Text(
-                album == null ? 'EN REPRODUCCIÓN' : 'ÁLBUM',
-                textAlign: TextAlign.center,
+                album == null ? 'EN REPRODUCCIÓN' : 'REPRODUCIENDO DESDE ÁLBUM',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
                 style: typography.labelSmall?.copyWith(color: Inferno.muted),
               ),
-              if (album case final name?)
-                Text(
-                  name,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.center,
-                  style: typography.bodyMedium,
-                ),
+              const SizedBox(height: 2),
+              Text(
+                album ?? 'Miusicx',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+                style: typography.titleSmall,
+              ),
             ],
           ),
         ),
-        const SizedBox(width: 48),
+        PopupMenuButton<bool>(
+          tooltip: 'Opciones del reproductor',
+          enabled: state.hasTrack,
+          icon: const Icon(LucideIcons.ellipsisVertical, size: 18),
+          itemBuilder: (_) => const [
+            PopupMenuItem(
+              value: true,
+              child: Text('Información de la canción'),
+            ),
+          ],
+          onSelected: (_) => showDialog<void>(
+            context: context,
+            builder: (context) => AlertDialog(
+              title: Text(state.title ?? 'Sin título'),
+              content: Text(
+                [
+                  ?state.artist,
+                  ?state.album,
+                  if (state.year case final year?) '$year',
+                  if (state.duration > Duration.zero)
+                    formatMediaTime(state.duration),
+                ].join(' · '),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(context).pop(),
+                  child: const Text('Cerrar'),
+                ),
+              ],
+            ),
+          ),
+        ),
       ],
     );
   }
 }
 
-class _CoverStage extends StatelessWidget {
-  const _CoverStage({required this.bytes, required this.wide});
+class _AnimatedCover extends StatefulWidget {
+  const _AnimatedCover({
+    required this.bytes,
+    required this.colors,
+    required this.onDisplayed,
+    required this.size,
+    required this.duration,
+  });
 
   final Uint8List? bytes;
-  final bool wide;
+  final List<int> colors;
+  final ValueChanged<List<int>> onDisplayed;
+  final double size;
+  final Duration duration;
 
   @override
-  Widget build(BuildContext context) => LayoutBuilder(
-    builder: (context, constraints) {
-      final size = (constraints.maxWidth * (wide ? .86 : .90)).clamp(
-        1.0,
-        430.0,
-      );
-      return Center(
-        child: RepaintBoundary(
-          child: PlaybackCover(
-            bytes: bytes,
-            size: size,
-            radius: 20,
-            original: true,
+  State<_AnimatedCover> createState() => _AnimatedCoverState();
+}
+
+class _AnimatedCoverState extends State<_AnimatedCover> {
+  ImageProvider? _shown;
+  ImageProvider? _requested;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _prepare();
+  }
+
+  @override
+  void didUpdateWidget(_AnimatedCover oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _prepare();
+  }
+
+  void _prepare() {
+    final bytes = widget.bytes;
+    if (bytes == null) {
+      _requested = null;
+      if (_shown != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && widget.bytes == null && _shown != null) {
+            setState(() => _shown = null);
+            widget.onDisplayed(const []);
+          }
+        });
+      }
+      return;
+    }
+    final pixels = (widget.size * MediaQuery.devicePixelRatioOf(context))
+        .ceil();
+    final provider = ResizeImage(
+      MemoryImage(bytes),
+      width: pixels,
+      height: pixels,
+      policy: ResizeImagePolicy.fit,
+    );
+    if (provider == _requested) return;
+    _requested = provider;
+    if (provider == _shown) return;
+    unawaited(_decode(provider));
+  }
+
+  Future<void> _decode(ImageProvider provider) async {
+    var ready = true;
+    await precacheImage(provider, context, onError: (_, _) => ready = false);
+    if (mounted && identical(_requested, provider)) {
+      setState(() => _shown = ready ? provider : null);
+      widget.onDisplayed(ready ? widget.colors : const []);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final image = _shown;
+    return SizedBox.square(
+      dimension: widget.size,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(20),
+        child: ColoredBox(
+          color: Inferno.surface,
+          child: AnimatedSwitcher(
+            duration: widget.duration,
+            switchInCurve: Curves.easeOut,
+            transitionBuilder: (child, animation) => AnimatedBuilder(
+              animation: animation,
+              child: child,
+              builder: (context, child) => Opacity(
+                opacity: animation.status == AnimationStatus.reverse
+                    ? 1
+                    : animation.value,
+                child: child,
+              ),
+            ),
+            child: image == null
+                ? PlaybackCover(bytes: null, size: widget.size, radius: 20)
+                : Image(
+                    key: ValueKey(image),
+                    image: image,
+                    width: widget.size,
+                    height: widget.size,
+                    fit: BoxFit.cover,
+                    excludeFromSemantics: true,
+                  ),
           ),
         ),
-      );
-    },
-  );
+      ),
+    );
+  }
 }
 
 class _PlaybackDetail extends StatelessWidget {
-  const _PlaybackDetail({
-    required this.controller,
-    required this.inset,
-    required this.compact,
-  });
+  const _PlaybackDetail({required this.controller});
 
   final PlaybackController controller;
-  final double inset;
-  final bool compact;
 
   @override
   Widget build(BuildContext context) {
@@ -278,91 +485,82 @@ class _PlaybackDetail extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Padding(
-          padding: EdgeInsets.symmetric(horizontal: inset),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
+        Row(
+          spacing: 4,
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Semantics(
-                          header: true,
-                          child: Text(
-                            state.title ??
-                                (state.hasTrack ? 'Sin título' : 'Sin canción'),
-                            style: theme.textTheme.headlineSmall?.copyWith(
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: -.55,
-                            ),
-                          ),
-                        ),
-                        if (state.hasTrack) ...[
-                          Text(
-                            metadata,
-                            style: theme.textTheme.bodyMedium?.copyWith(
-                              color: Inferno.muted,
-                            ),
-                          ),
-                        ],
-                      ],
+                  Semantics(
+                    header: true,
+                    child: Text(
+                      state.title ??
+                          (state.hasTrack ? 'Sin título' : 'Sin canción'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.headlineSmall?.copyWith(
+                        fontSize: 22,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: -.35,
+                      ),
                     ),
                   ),
-                  if (state.hasTrack) ...[
-                    const SizedBox(width: 12),
-                    IconButton(
-                      tooltip: state.favorite
-                          ? 'Quitar de favoritos'
-                          : 'Añadir a favoritos',
-                      isSelected: state.favorite,
-
-                      icon: const Icon(LucideIcons.heart),
-                      selectedIcon: const CustomPaint(
-                        size: Size.square(24),
-                        painter: _FavoriteHeart(),
-                      ),
-                      onPressed: controller.toggleFavorite,
+                  const SizedBox(height: 3),
+                  Text(
+                    state.hasTrack ? metadata : ' ',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: Inferno.muted,
                     ),
-                  ],
+                  ),
                 ],
               ),
-              if (state.hasTrack) ...[
-                if (state.status == PlaybackStatus.loading) ...[
-                  const SizedBox(height: 8),
-                  const LinearProgressIndicator(
-                    semanticsLabel: 'Preparando audio',
-                  ),
-                ],
-                SizedBox(height: compact ? 4 : 10),
-                _Timeline(
-                  key: ValueKey(state.trackUri),
-                  controller: controller,
-                ),
-                SizedBox(height: compact ? 10 : 13),
-                _TransportControls(controller: controller),
-              ],
-              if (controller.error case final error?)
-                Padding(
-                  padding: const EdgeInsets.only(top: 10),
-                  child: Text(
-                    error,
-                    style: TextStyle(color: theme.colorScheme.error),
-                  ),
-                ),
-            ],
+            ),
+            IconButton(
+              tooltip: state.favorite
+                  ? 'Quitar de favoritos'
+                  : 'Añadir a favoritos',
+              isSelected: state.favorite,
+              icon: const Icon(LucideIcons.heart, size: 22),
+              selectedIcon: const CustomPaint(
+                size: Size.square(22),
+                painter: _FavoriteHeart(),
+              ),
+              onPressed: state.hasTrack ? controller.toggleFavorite : null,
+            ),
+          ],
+        ),
+        const SizedBox(height: 3),
+        if (controller.error case final error?)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text(
+              error,
+              style: TextStyle(color: theme.colorScheme.error),
+            ),
           ),
-        ),
-        SizedBox(height: compact ? 15 : 24),
-        Padding(
-          padding: EdgeInsets.symmetric(horizontal: inset),
-          child: _PlayerOptions(controller: controller),
-        ),
       ],
     );
   }
+}
+
+class _PlaybackActions extends StatelessWidget {
+  const _PlaybackActions({required this.controller});
+
+  final PlaybackController controller;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      const SizedBox(height: 12),
+      _TransportControls(controller: controller, aligned: true),
+      const SizedBox(height: 14),
+      _PlayerOptions(controller: controller),
+    ],
+  );
 }
 
 class _FavoriteHeart extends CustomPainter {
@@ -388,9 +586,10 @@ class _FavoriteHeart extends CustomPainter {
 }
 
 class _TransportControls extends StatelessWidget {
-  const _TransportControls({required this.controller});
+  const _TransportControls({required this.controller, this.aligned = false});
 
   final PlaybackController controller;
+  final bool aligned;
 
   @override
   Widget build(BuildContext context) {
@@ -401,51 +600,58 @@ class _TransportControls extends StatelessWidget {
       PlaybackRepeat.all => 'Repetir todo',
       PlaybackRepeat.one => 'Repetir canción',
     };
+    final buttons = <Widget>[
+      IconButton(
+        tooltip: state.shuffled ? 'Desactivar aleatorio' : 'Activar aleatorio',
+        isSelected: state.shuffled,
+        selectedIcon: const Icon(LucideIcons.shuffle, color: Inferno.orange),
+        onPressed: controller.toggleShuffle,
+        icon: const Icon(LucideIcons.shuffle),
+      ),
+      IconButton(
+        tooltip: 'Canción anterior',
+        iconSize: 25,
+        onPressed: state.canPrevious ? controller.previous : null,
+        icon: const Icon(LucideIcons.skipBack),
+      ),
+      PlaybackToggle(controller: controller, large: true, lightIcon: aligned),
+      IconButton(
+        tooltip: 'Canción siguiente',
+        iconSize: 25,
+        onPressed: state.canNext ? controller.next : null,
+        icon: const Icon(LucideIcons.skipForward),
+      ),
+      IconButton(
+        tooltip: '$repeatLabel. Cambiar modo de repetición',
+        isSelected: repeating,
+        onPressed: controller.cycleRepeat,
+        icon: const Icon(LucideIcons.repeat),
+        selectedIcon: Icon(
+          state.repeat == PlaybackRepeat.one
+              ? LucideIcons.repeat1
+              : LucideIcons.repeat,
+          color: Inferno.orange,
+        ),
+      ),
+    ];
+    if (aligned) {
+      return Row(
+        children: [
+          for (final button in buttons)
+            Expanded(
+              flex: button is PlaybackToggle ? 2 : 1,
+              child: Center(child: button),
+            ),
+        ],
+      );
+    }
     return SizedBox(
       width: double.infinity,
       child: Wrap(
         alignment: WrapAlignment.spaceBetween,
         crossAxisAlignment: WrapCrossAlignment.center,
         runSpacing: 8,
-        children: [
-          IconButton(
-            tooltip: state.shuffled
-                ? 'Desactivar aleatorio'
-                : 'Activar aleatorio',
-            isSelected: state.shuffled,
-            selectedIcon: const Icon(
-              LucideIcons.shuffle,
-              color: Inferno.orange,
-            ),
-            onPressed: controller.toggleShuffle,
-            icon: const Icon(LucideIcons.shuffle),
-          ),
-          IconButton(
-            tooltip: 'Canción anterior',
-            iconSize: 25,
-            onPressed: state.canPrevious ? controller.previous : null,
-            icon: const Icon(LucideIcons.skipBack),
-          ),
-          PlaybackToggle(controller: controller, large: true),
-          IconButton(
-            tooltip: 'Canción siguiente',
-            iconSize: 25,
-            onPressed: state.canNext ? controller.next : null,
-            icon: const Icon(LucideIcons.skipForward),
-          ),
-          IconButton(
-            tooltip: '$repeatLabel. Cambiar modo de repetición',
-            isSelected: repeating,
-            onPressed: controller.cycleRepeat,
-            icon: const Icon(LucideIcons.repeat),
-            selectedIcon: Icon(
-              state.repeat == PlaybackRepeat.one
-                  ? LucideIcons.repeat1
-                  : LucideIcons.repeat,
-              color: Inferno.orange,
-            ),
-          ),
-        ],
+        children: buttons,
       ),
     );
   }
@@ -456,10 +662,12 @@ class PlaybackToggle extends StatelessWidget {
     super.key,
     required this.controller,
     this.large = false,
+    this.lightIcon = false,
   });
 
   final PlaybackController controller;
   final bool large;
+  final bool lightIcon;
 
   @override
   Widget build(BuildContext context) {
@@ -472,7 +680,11 @@ class PlaybackToggle extends StatelessWidget {
           : 'Reproducir',
       style: IconButton.styleFrom(
         backgroundColor: large ? Inferno.red : null,
-        foregroundColor: large ? Inferno.background : Inferno.ink,
+        foregroundColor: large && !lightIcon ? Inferno.background : Inferno.ink,
+        disabledBackgroundColor: large ? Inferno.red : null,
+        disabledForegroundColor: large && !lightIcon
+            ? Inferno.background
+            : Inferno.ink,
         fixedSize: large ? const Size.square(62) : const Size.square(48),
       ),
       iconSize: large ? 25 : 19,
@@ -490,35 +702,50 @@ class _PlayerOptions extends StatelessWidget {
   final PlaybackController controller;
 
   @override
-  Widget build(BuildContext context) => LayoutBuilder(
-    builder: (context, constraints) {
-      final options = [
-        const _PlayerOption(label: 'Letras', icon: LucideIcons.music),
-        _PlayerOption(
-          label: 'Cola',
-          icon: LucideIcons.listMusic,
-          onPressed: () => showPlaybackQueue(context, controller),
+  Widget build(BuildContext context) {
+    final options = [
+      _PlayerOption(
+        label: 'Letras',
+        icon: LucideIcons.music,
+        onPressed: () => showPlaybackFeature(
+          context,
+          controller,
+          PlaybackFeature.lyrics,
+          footer: _PlayerRouteFooter(controller: controller),
         ),
-        const _PlayerOption(label: 'Temporizador', icon: LucideIcons.timer),
-      ];
-      final largeText = MediaQuery.textScalerOf(context).scale(11) > 17;
-      return Material(
-        color: Inferno.surface,
-        borderRadius: BorderRadius.circular(Inferno.radius),
-        clipBehavior: Clip.antiAlias,
-        child: constraints.maxWidth < 230 || largeText
-            ? Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: options,
-              )
-            : Row(
-                children: [
-                  for (final option in options) Expanded(child: option),
-                ],
-              ),
-      );
-    },
-  );
+      ),
+      _PlayerOption(
+        label: 'Cola',
+        icon: LucideIcons.listMusic,
+        onPressed: () => showPlaybackQueue(
+          context,
+          controller,
+          footer: _PlayerRouteFooter(controller: controller),
+        ),
+      ),
+      _PlayerOption(
+        label: 'Temporizador',
+        icon: LucideIcons.timer,
+        onPressed: () => showPlaybackFeature(
+          context,
+          controller,
+          PlaybackFeature.timer,
+          footer: _PlayerRouteFooter(controller: controller),
+        ),
+      ),
+    ];
+    return Material(
+      color: Inferno.surface.withValues(alpha: .67),
+      borderRadius: BorderRadius.circular(14),
+      clipBehavior: Clip.antiAlias,
+      child: IntrinsicHeight(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [for (final option in options) Expanded(child: option)],
+        ),
+      ),
+    );
+  }
 }
 
 class _PlayerOption extends StatelessWidget {
@@ -549,7 +776,13 @@ class _PlayerOption extends StatelessWidget {
         children: [
           Icon(icon, size: 19),
           const SizedBox(height: 3),
-          Text(label, textAlign: TextAlign.center),
+          Text(
+            label,
+            textAlign: TextAlign.center,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(context).textTheme.labelSmall,
+          ),
         ],
       ),
     );
@@ -557,6 +790,36 @@ class _PlayerOption extends StatelessWidget {
         ? button
         : Tooltip(message: '$label · Próximamente', child: button);
   }
+}
+
+class _PlayerRouteFooter extends StatelessWidget {
+  const _PlayerRouteFooter({required this.controller});
+
+  final PlaybackController controller;
+
+  @override
+  Widget build(BuildContext context) => Material(
+    color: Inferno.surface,
+    child: SafeArea(
+      top: false,
+      child: InfernoWidth(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _Timeline(controller: controller),
+              ListenableBuilder(
+                listenable: controller.controls,
+                builder: (context, _) =>
+                    _TransportControls(controller: controller),
+              ),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
 }
 
 class _Timeline extends StatefulWidget {

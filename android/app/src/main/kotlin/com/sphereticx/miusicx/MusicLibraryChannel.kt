@@ -30,12 +30,15 @@ internal class MusicLibraryChannel(
                 "artwork" -> {
                     val uri = call.argument<String>("uri")?.let(Uri::parse)
                     val sharp = call.argument<Boolean>("sharp") == true
+                    val modified = call.argument<Number>("modified")?.toLong()
+                    val size = call.argument<Number>("size")?.toLong()
+                    val stamp = if (modified != null && size != null) ArtworkStamp(modified, size) else null
                     if (uri == null) {
                         result.success(null)
                     } else {
                         thumbnails.execute {
                             val bytes = runCatching {
-                                PlaybackArtwork.listThumbnail(activity.applicationContext, uri, sharp)
+                                PlaybackArtwork.listThumbnail(activity.applicationContext, uri, sharp, stamp)
                             }.getOrNull()
                             if (!closed) result.success(bytes)
                         }

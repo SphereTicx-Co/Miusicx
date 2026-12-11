@@ -11,6 +11,7 @@ import '../../playback/presentation/mini_player.dart';
 import '../../playback/presentation/playback_controller.dart';
 import '../domain/local_playlist.dart';
 import 'playlist_controller.dart';
+import 'playlist_cover.dart';
 
 class PlaylistsView extends StatelessWidget {
   const PlaylistsView({
@@ -19,29 +20,35 @@ class PlaylistsView extends StatelessWidget {
     required this.library,
     required this.artwork,
     required this.playback,
+    this.detailDock,
+    this.onSearch,
   });
 
   final PlaylistController playlists;
   final LibraryController library;
   final LibraryArtwork artwork;
   final PlaybackController playback;
+  final Widget? detailDock;
+  final VoidCallback? onSearch;
 
   void _open(BuildContext context, int id) {
     Navigator.of(context).push<void>(
       MaterialPageRoute(
-        builder: (_) => _PlaylistDetail(
+        builder: (_) => PlaylistDetail(
           id: id,
           playlists: playlists,
           library: library,
           artwork: artwork,
           playback: playback,
+          dock: detailDock,
+          onSearch: onSearch,
         ),
       ),
     );
   }
 
   Future<void> _create(BuildContext context) async {
-    final name = await _askName(context, title: 'Crear nueva lista');
+    final name = await askPlaylistName(context, title: 'Crear nueva lista');
     if (name == null || !context.mounted) return;
     final id = await playlists.create(name);
     if (id != null && context.mounted) _open(context, id);
@@ -148,19 +155,16 @@ class PlaylistsView extends StatelessWidget {
                 itemCount: lists.length,
                 itemBuilder: (context, index) {
                   final list = lists[index];
-                  final coverTrack = list.trackIds
-                      .map((id) => available[id])
-                      .nonNulls
-                      .firstOrNull;
                   return Column(
                     children: [
                       ListTile(
                         minTileHeight: 65,
                         contentPadding: EdgeInsets.zero,
-                        leading: CollectionCover(
-                          artwork: coverTrack == null
-                              ? null
-                              : artwork.track(coverTrack.uri),
+                        leading: PlaylistCover(
+                          artwork: artwork.playlist(
+                            list.id,
+                            list.trackIds.map((id) => available[id]).nonNulls,
+                          ),
                           size: 51,
                           radius: 8,
                         ),
@@ -190,13 +194,18 @@ class PlaylistsView extends StatelessWidget {
   );
 }
 
-enum _ListAction { rename, delete }
+enum _ListAction { addTracks, rename, delete }
 
 class _PlaylistMenu extends StatelessWidget {
-  const _PlaylistMenu({required this.enabled, required this.onSelected});
+  const _PlaylistMenu({
+    required this.enabled,
+    required this.onSelected,
+    this.addTracks,
+  });
 
   final bool enabled;
   final ValueChanged<_ListAction> onSelected;
+  final bool? addTracks;
 
   @override
   Widget build(BuildContext context) => PopupMenuButton<_ListAction>(
@@ -204,9 +213,18 @@ class _PlaylistMenu extends StatelessWidget {
     enabled: enabled,
     icon: const Icon(LucideIcons.ellipsisVertical, size: 18),
     onSelected: onSelected,
-    itemBuilder: (_) => const [
-      PopupMenuItem(value: _ListAction.rename, child: Text('Renombrar')),
-      PopupMenuItem(value: _ListAction.delete, child: Text('Eliminar lista')),
+    itemBuilder: (_) => [
+      if (addTracks case final enabled?)
+        PopupMenuItem(
+          value: _ListAction.addTracks,
+          enabled: enabled,
+          child: const Text('Añadir canciones'),
+        ),
+      const PopupMenuItem(value: _ListAction.rename, child: Text('Renombrar')),
+      const PopupMenuItem(
+        value: _ListAction.delete,
+        child: Text('Eliminar lista'),
+      ),
     ],
   );
 }
@@ -218,7 +236,7 @@ Future<bool> _editPlaylist(
   _ListAction action,
 ) async {
   if (action == _ListAction.rename) {
-    final name = await _askName(
+    final name = await askPlaylistName(
       context,
       title: 'Renombrar lista',
       initial: list.name,
@@ -251,13 +269,16 @@ Future<bool> _editPlaylist(
       : false;
 }
 
-class _PlaylistDetail extends StatelessWidget {
-  const _PlaylistDetail({
+class PlaylistDetail extends StatelessWidget {
+  const PlaylistDetail({
+    super.key,
     required this.id,
     required this.playlists,
     required this.library,
     required this.artwork,
     required this.playback,
+    this.dock,
+    this.onSearch,
   });
 
   final int id;
@@ -265,6 +286,8 @@ class _PlaylistDetail extends StatelessWidget {
   final LibraryController library;
   final LibraryArtwork artwork;
   final PlaybackController playback;
+  final Widget? dock;
+  final VoidCallback? onSearch;
 
   Future<void> _addTracks(
     BuildContext context,
@@ -296,13 +319,23 @@ class _PlaylistDetail extends StatelessWidget {
       final editing = list != null && !playlists.busy;
       return Scaffold(
         appBar: AppBar(
-          title: const Text('Lista de reproducción'),
           actions: [
+            if (onSearch != null)
+              IconButton(
+                tooltip: 'Buscar música',
+                onPressed: onSearch,
+                icon: const Icon(LucideIcons.search),
+              ),
             _PlaylistMenu(
               enabled: editing,
+              addTracks: !library.busy,
               onSelected: (action) async {
-                if (list != null &&
-                    await _editPlaylist(context, playlists, list, action) &&
+                if (list == null) return;
+                if (action == _ListAction.addTracks) {
+                  await _addTracks(context, list, libraryTracks);
+                  return;
+                }
+                if (await _editPlaylist(context, playlists, list, action) &&
                     context.mounted) {
                   Navigator.of(context).pop();
                 }
@@ -310,10 +343,9 @@ class _PlaylistDetail extends StatelessWidget {
             ),
           ],
         ),
-        bottomNavigationBar: SafeArea(
-          top: false,
-          child: MiniPlayer(controller: playback),
-        ),
+        bottomNavigationBar:
+            dock ??
+            SafeArea(top: false, child: MiniPlayer(controller: playback)),
         body: SafeArea(
           child: list == null
               ? const Center(child: Text('Esta lista ya no existe.'))
@@ -322,33 +354,27 @@ class _PlaylistDetail extends StatelessWidget {
                     slivers: [
                       SliverToBoxAdapter(
                         child: CollectionHeader(
+                          coverAlignment: Alignment.center,
                           title: list.name,
-                          subtitle: songCount(list.trackIds.length),
-                          cover: CollectionCover(
-                            artwork: playable.isEmpty
-                                ? null
-                                : artwork.track(playable.first.uri),
-                            size: 132,
+                          subtitle: [
+                            'Lista',
+                            songCount(list.trackIds.length),
+                            if (playable.length == list.trackIds.length)
+                              ?collectionDuration(playable),
+                          ].join(' · '),
+                          cover: PlaylistCover(
+                            artwork: artwork.playlist(id, playable),
+                            size: 174,
                             radius: 15,
                           ),
                           actions: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               CollectionPlayButtons(
+                                primaryLabel: 'Reproducir',
+                                paired: true,
                                 tracks: playable,
                                 playback: playback,
-                              ),
-                              const SizedBox(height: 5),
-                              TextButton.icon(
-                                onPressed: !editing || library.busy
-                                    ? null
-                                    : () => _addTracks(
-                                        context,
-                                        list,
-                                        libraryTracks,
-                                      ),
-                                icon: const Icon(LucideIcons.plus, size: 18),
-                                label: const Text('Añadir canciones'),
                               ),
                               if (playlists.error case final error?)
                                 Text(error),
@@ -369,9 +395,18 @@ class _PlaylistDetail extends StatelessWidget {
                             child: Text('La lista está vacía.'),
                           ),
                         ),
+                      const SliverToBoxAdapter(
+                        child: CollectionSection(title: 'Canciones'),
+                      ),
                       SliverPadding(
                         padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
                         sliver: SliverReorderableList(
+                          proxyDecorator: (child, _, _) => Material(
+                            color: Inferno.surface,
+                            borderRadius: BorderRadius.circular(8),
+                            clipBehavior: Clip.antiAlias,
+                            child: child,
+                          ),
                           itemCount: list.trackIds.length,
                           onReorderItem: (from, to) {
                             if (editing) playlists.reorder(id, from, to);
@@ -542,7 +577,7 @@ class _TrackPickerState extends State<_TrackPicker> {
   }
 }
 
-Future<String?> _askName(
+Future<String?> askPlaylistName(
   BuildContext context, {
   required String title,
   String initial = '',

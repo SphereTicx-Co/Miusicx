@@ -56,19 +56,28 @@ String formatMediaTime(Duration duration) {
 }
 
 class InfernoHeading extends StatelessWidget {
-  const InfernoHeading({super.key, required this.title, this.subtitle});
+  const InfernoHeading({
+    super.key,
+    required this.title,
+    this.subtitle,
+    this.centered = false,
+  });
 
   final String title;
   final String? subtitle;
+  final bool centered;
 
   @override
   Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
+    crossAxisAlignment: centered
+        ? CrossAxisAlignment.center
+        : CrossAxisAlignment.start,
     children: [
       Semantics(
         header: true,
         child: Text(
           title,
+          textAlign: centered ? TextAlign.center : TextAlign.start,
           style: Theme.of(context).textTheme.headlineMedium
               ?.copyWith(fontWeight: FontWeight.w700, letterSpacing: -0.65),
         ),
@@ -77,6 +86,7 @@ class InfernoHeading extends StatelessWidget {
         const SizedBox(height: 3),
         Text(
           text,
+          textAlign: centered ? TextAlign.center : TextAlign.start,
           style: Theme.of(context).textTheme.bodyMedium
               ?.copyWith(color: Inferno.muted),
         ),

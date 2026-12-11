@@ -12,6 +12,18 @@ import '../data/library_artwork.dart';
 import '../domain/local_track.dart';
 
 String songCount(int count) => count == 1 ? '1 canción' : '$count canciones';
+String albumCount(int count) => count == 1 ? '1 álbum' : '$count álbumes';
+
+String? collectionDuration(Iterable<LocalTrack> tracks) {
+  var total = Duration.zero;
+  for (final track in tracks) {
+    final duration = track.duration;
+    if (duration == null) return null;
+    total += duration;
+  }
+  return total > Duration.zero ? formatMediaTime(total) : null;
+}
+
 String folderCount(int count) => count == 1 ? '1 carpeta' : '$count carpetas';
 
 class CollectionHeader extends StatelessWidget {
@@ -21,12 +33,16 @@ class CollectionHeader extends StatelessWidget {
     this.subtitle,
     this.actions,
     this.cover,
+    this.titleAlignment = CrossAxisAlignment.start,
+    this.coverAlignment = Alignment.centerLeft,
   });
 
   final String title;
   final String? subtitle;
   final Widget? actions;
   final Widget? cover;
+  final Alignment coverAlignment;
+  final CrossAxisAlignment titleAlignment;
 
   @override
   Widget build(BuildContext context) => Padding(
@@ -35,10 +51,19 @@ class CollectionHeader extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         if (cover case final image?) ...[
-          Align(alignment: Alignment.centerLeft, child: image),
+          Align(alignment: coverAlignment, child: image),
           const SizedBox(height: 14),
         ],
-        InfernoHeading(title: title, subtitle: subtitle),
+        Align(
+          alignment: titleAlignment == CrossAxisAlignment.center
+              ? Alignment.center
+              : Alignment.centerLeft,
+          child: InfernoHeading(
+            title: title,
+            subtitle: subtitle,
+            centered: titleAlignment == CrossAxisAlignment.center,
+          ),
+        ),
         if (actions case final controls?) ...[
           const SizedBox(height: 14),
           controls,
@@ -155,6 +180,7 @@ class LibraryTrackTile extends StatelessWidget {
     this.trailing,
     this.compact = false,
     this.menu,
+    this.number,
   });
 
   final LocalTrack? track;
@@ -163,6 +189,7 @@ class LibraryTrackTile extends StatelessWidget {
   final Widget? trailing;
   final bool compact;
   final Widget? menu;
+  final int? number;
 
   @override
   Widget build(BuildContext context) {
@@ -235,7 +262,13 @@ class LibraryTrackTile extends StatelessWidget {
           minTileHeight: 54,
           contentPadding: EdgeInsets.zero,
           onTap: onPlay,
-          leading: CollectionCover(artwork: artwork, size: 42, radius: 7),
+          leading: number == null
+              ? CollectionCover(artwork: artwork, size: 42, radius: 7)
+              : Text(
+                  number.toString().padLeft(2, '0'),
+                  style: Theme.of(context).textTheme.labelSmall,
+                ),
+
           title: Text(
             song == null ? 'Canción sin acceso' : (song.title ?? 'Sin título'),
             maxLines: 2,
@@ -281,7 +314,7 @@ class CollectionCoverStrip extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         SizedBox(
-          height: empty ? 79 : 89 + labels,
+          height: empty ? 79 : 91 + labels.ceilToDouble(),
           child: ListView.separated(
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.symmetric(horizontal: Inferno.gutter),

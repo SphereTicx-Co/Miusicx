@@ -39,11 +39,17 @@ class PlaylistController extends ChangeNotifier {
     }
   }
 
-  Future<int?> create(String name) async {
+  Future<int?> create(
+    String name, {
+    Iterable<String> trackIds = const [],
+  }) async {
     final text = name.trim();
     if (text.isEmpty) return null;
     final id = _nextId;
-    final saved = await _save([..._lists, LocalPlaylist(id: id, name: text)]);
+    final saved = await _save([
+      ..._lists,
+      LocalPlaylist(id: id, name: text, trackIds: trackIds.toSet().toList()),
+    ]);
     if (!saved) return null;
     _nextId++;
     return id;

@@ -23,6 +23,7 @@ class PlaybackState {
     this.activityRevision = 0,
     this.queueRevision = 0,
     this.trackUri,
+    this.artworkPending = false,
     this.artworkAvailable = false,
     this.originalArtworkAvailable = false,
     this.hasTrack = false,
@@ -47,6 +48,7 @@ class PlaybackState {
   final int activityRevision;
   final int queueRevision;
   final String? trackUri;
+  final bool artworkPending;
   final bool artworkAvailable;
   final bool originalArtworkAvailable;
   final bool hasTrack;
@@ -79,6 +81,8 @@ class PlaybackArtwork {
   final Uint8List bytes;
   final List<int> colors;
 }
+
+typedef PlaybackQueue = ({int revision, List<PlaybackQueueItem> entries});
 
 class PlaybackQueueItem {
   const PlaybackQueueItem(this.title, this.artist, {this.uri});

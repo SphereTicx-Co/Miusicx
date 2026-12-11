@@ -26,12 +26,16 @@ class AlbumsView extends StatefulWidget {
     required this.albums,
     required this.artwork,
     required this.playback,
+    this.detailDock,
+    this.onSearch,
   });
 
   final LibraryController library;
   final List<MusicAlbum> albums;
   final LibraryArtwork artwork;
   final PlaybackController playback;
+  final Widget? detailDock;
+  final VoidCallback? onSearch;
 
   @override
   State<AlbumsView> createState() => _AlbumsViewState();
@@ -69,11 +73,13 @@ class _AlbumsViewState extends State<AlbumsView> {
   void _open(MusicAlbum album) {
     Navigator.of(context).push<void>(
       MaterialPageRoute(
-        builder: (_) => _AlbumDetail(
+        builder: (_) => AlbumDetail(
           keyValue: album.key,
           library: widget.library,
           artwork: widget.artwork,
           playback: widget.playback,
+          dock: widget.detailDock,
+          onSearch: widget.onSearch,
         ),
       ),
     );
@@ -273,26 +279,38 @@ class _AlbumsViewState extends State<AlbumsView> {
   }
 }
 
-class _AlbumDetail extends StatelessWidget {
-  const _AlbumDetail({
+class AlbumDetail extends StatelessWidget {
+  const AlbumDetail({
+    super.key,
     required this.keyValue,
     required this.library,
     required this.artwork,
     required this.playback,
+    this.dock,
+    this.onSearch,
   });
 
   final AlbumKey keyValue;
   final LibraryController library;
   final LibraryArtwork artwork;
   final PlaybackController playback;
+  final Widget? dock;
+  final VoidCallback? onSearch;
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Álbum')),
-    bottomNavigationBar: SafeArea(
-      top: false,
-      child: MiniPlayer(controller: playback),
+    appBar: AppBar(
+      actions: [
+        if (onSearch != null)
+          IconButton(
+            tooltip: 'Buscar música',
+            onPressed: onSearch,
+            icon: const Icon(LucideIcons.search),
+          ),
+      ],
     ),
+    bottomNavigationBar:
+        dock ?? SafeArea(top: false, child: MiniPlayer(controller: playback)),
     body: SafeArea(
       child: ListenableBuilder(
         listenable: library,
@@ -319,20 +337,31 @@ class _AlbumDetail extends StatelessWidget {
               slivers: [
                 SliverToBoxAdapter(
                   child: CollectionHeader(
+                    coverAlignment: Alignment.center,
                     title: album.title,
-                    subtitle:
-                        '${album.artist ?? 'Artista desconocido'} · ${songCount(tracks.length)}',
+                    subtitle: [
+                      album.artist ?? 'Artista desconocido',
+                      'Álbum',
+                      if (tracks.first.year case final year?) '$year',
+                      songCount(tracks.length),
+                      ?collectionDuration(tracks),
+                    ].join(' · '),
                     cover: CollectionCover(
                       artwork: artwork.album(album.key, tracks),
                       decodeToSize: true,
-                      size: 146,
+                      size: 174,
                       radius: 15,
                     ),
                     actions: CollectionPlayButtons(
+                      primaryLabel: 'Reproducir',
+                      paired: true,
                       tracks: tracks,
                       playback: playback,
                     ),
                   ),
+                ),
+                const SliverToBoxAdapter(
+                  child: CollectionSection(title: 'Canciones'),
                 ),
                 SliverPadding(
                   padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -343,7 +372,7 @@ class _AlbumDetail extends StatelessWidget {
                       return LibraryTrackTile(
                         key: ValueKey(track.id),
                         track: track,
-                        artwork: artwork.track(track.uri),
+                        number: track.trackNumber ?? index + 1,
                         onPlay: () =>
                             playback.playQueue(tracks, index, shuffled: false),
                       );

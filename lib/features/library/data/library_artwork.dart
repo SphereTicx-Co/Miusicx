@@ -15,12 +15,23 @@ class LibraryArtwork {
   static const _parallelLoads = 2;
   final _cache = <_CoverKey, ({Future<Uint8List?> future, int size})>{};
   final _pending = <_CoverKey, Future<Uint8List?>>{};
-  final _albums = <Object, ({Future<Uint8List?> future, int size})>{};
-  final _albumPending = <Object, Future<Uint8List?>>{};
+  final _albums =
+      <
+        Object,
+        ({List<_CoverKey> sources, Future<Uint8List?> future, int size})
+      >{};
+  final _albumPending =
+      <Object, ({List<_CoverKey> sources, Future<Uint8List?> future})>{};
   final _visible =
       Queue<({Future<void> Function() run, void Function() cancel})>();
   final _alternatives =
       Queue<({Future<void> Function() run, void Function() cancel})>();
+  final _collages =
+      <
+        int,
+        ({List<_CoverKey> tracks, Future<List<Uint8List>> images, int bytes})
+      >{};
+  final _pendingCollages = <List<_CoverKey>>{};
   Map<Uri, _Stamp> _stamps = {};
   int _revision = 0;
   int _generation = 0;
@@ -50,10 +61,6 @@ class LibraryArtwork {
         _bytes -= _cache.remove(key)?.size ?? 0;
       }
     }
-    _generation++;
-    _albums.clear();
-    _albumPending.clear();
-    _albumBytes = 0;
   }
 
   Future<Uint8List?> track(Uri uri, {bool sharp = false}) =>
@@ -81,13 +88,15 @@ class LibraryArtwork {
               image = await const AndroidMusicLibrary().artwork(
                 uri,
                 sharp: sharp,
+                modified: key.stamp.modified,
+                size: key.stamp.size,
               );
             }
           } finally {
             _pending.remove(key);
             if (key.stamp == _stamp(uri)) {
               final size = image?.lengthInBytes ?? 0;
-              _cache[key] = (future: result.future, size: size);
+              _cache[key] = (future: SynchronousFuture(image), size: size);
               _bytes += size;
               while (_bytes > _byteLimit || _cache.length > 256) {
                 _bytes -= _cache.remove(_cache.keys.first)!.size;
@@ -118,44 +127,122 @@ class LibraryArtwork {
   }
 
   Future<Uint8List?> album(Object key, List<LocalTrack> tracks) {
-    final previous = _albums.remove(key);
-    if (previous != null) {
-      _albums[key] = previous;
-      return previous.future;
+    final sources = [
+      for (final track in tracks)
+        (uri: track.uri, stamp: _stamp(track.uri), sharp: true),
+    ];
+    final cached = _albums.remove(key);
+    if (cached != null) {
+      if (listEquals(cached.sources, sources)) {
+        _albums[key] = cached;
+        return cached.future;
+      }
+      _albumBytes -= cached.size;
     }
-    return _albumPending.putIfAbsent(key, () {
-      final generation = _generation;
-      late final Future<Uint8List?> result;
-      result = _albumCover(tracks, generation).then((image) {
-        if (generation != _generation) return null;
-        _albumPending.remove(key);
-        final size = image?.lengthInBytes ?? 0;
-        _albums[key] = (future: result, size: size);
-        _albumBytes += size;
-        while (_albumBytes > _albumByteLimit || _albums.length > 48) {
-          _albumBytes -= _albums.remove(_albums.keys.first)!.size;
-        }
-        return image;
-      });
-      return result;
+    final pending = _albumPending[key];
+    if (pending != null && listEquals(pending.sources, sources)) {
+      return pending.future;
+    }
+    final result = _albumCover(sources, _generation).then((image) {
+      if (!identical(_albumPending[key]?.sources, sources)) return null;
+      _albumPending.remove(key);
+      final size = image?.lengthInBytes ?? 0;
+      _albums[key] = (
+        sources: sources,
+        future: SynchronousFuture(image),
+        size: size,
+      );
+      _albumBytes += size;
+      while (_albumBytes > _albumByteLimit || _albums.length > 48) {
+        _albumBytes -= _albums.remove(_albums.keys.first)!.size;
+      }
+      return image;
     });
+    _albumPending[key] = (sources: sources, future: result);
+    return result;
   }
 
   Future<Uint8List?> _albumCover(
-    List<LocalTrack> tracks,
+    List<_CoverKey> sources,
     int generation,
   ) async {
-    for (final (index, track) in tracks.indexed) {
-      if (generation != _generation) return null;
-      final image = await _request(track.uri, sharp: true, visible: index == 0);
+    for (final (index, source) in sources.indexed) {
+      if (generation != _generation || source.stamp != _stamp(source.uri)) {
+        return null;
+      }
+      final image = await _request(
+        source.uri,
+        sharp: true,
+        visible: index == 0,
+      );
       if (image != null) return image;
     }
     return null;
   }
 
+  Future<List<Uint8List>> playlist(int id, Iterable<LocalTrack> tracks) {
+    final sources = [
+      for (final track in tracks)
+        (uri: track.uri, stamp: _stamp(track.uri), sharp: false),
+    ];
+    final cached = _collages.remove(id);
+    if (cached != null && listEquals(cached.tracks, sources)) {
+      _collages[id] = cached;
+      return cached.images;
+    }
+    _pendingCollages.add(sources);
+    final images = _playlistCovers(id, sources)
+        .then((covers) {
+          if (identical(_collages[id]?.tracks, sources)) {
+            _collages[id] = (
+              tracks: sources,
+              images: SynchronousFuture(covers),
+              bytes: covers.fold(
+                0,
+                (total, image) => total + image.lengthInBytes,
+              ),
+            );
+            _trimCollages();
+          }
+          return covers;
+        })
+        .whenComplete(() => _pendingCollages.remove(sources));
+    _collages[id] = (tracks: sources, images: images, bytes: 0);
+    _trimCollages();
+    return images;
+  }
+
+  void _trimCollages() {
+    var bytes = _collages.values.fold(0, (total, entry) => total + entry.bytes);
+    while (_collages.length > 32 || bytes > _albumByteLimit) {
+      bytes -= _collages.remove(_collages.keys.first)!.bytes;
+    }
+  }
+
+  Future<List<Uint8List>> _playlistCovers(
+    int id,
+    List<_CoverKey> sources,
+  ) async {
+    final images = <Uint8List>[];
+    for (final source in sources) {
+      final image = await _request(source.uri, sharp: false, visible: false);
+      if (!identical(_collages[id]?.tracks, sources)) return const [];
+      if (image == null ||
+          images.any((previous) => listEquals(previous, image))) {
+        continue;
+      }
+      images.add(image);
+      if (images.length == 4) break;
+    }
+    return images;
+  }
+
   void discardOffscreenRequests() {
     _generation++;
     _albumPending.clear();
+    _collages.removeWhere(
+      (_, entry) => _pendingCollages.contains(entry.tracks),
+    );
     for (final group in [_visible, _alternatives]) {
       while (group.isNotEmpty) {
         group.removeFirst().cancel();
@@ -169,6 +256,7 @@ class LibraryArtwork {
     _stamps = {};
     _cache.clear();
     _albums.clear();
+    _collages.clear();
     _bytes = 0;
     _albumBytes = 0;
   }

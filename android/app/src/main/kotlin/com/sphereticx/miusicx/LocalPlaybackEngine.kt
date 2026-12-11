@@ -97,6 +97,8 @@ internal class LocalPlaybackEngine(
             updatePlayer {
                 when (command) {
                     is PlaybackCommand.PlayQueue -> playQueue(command)
+                    is PlaybackCommand.PlayQueued -> playQueued(command)
+                    PlaybackCommand.ClearQueue -> clearQueue()
                     PlaybackCommand.Pause -> pause()
                     PlaybackCommand.Resume -> resume()
                     PlaybackCommand.Stop -> stop()
@@ -104,6 +106,18 @@ internal class LocalPlaybackEngine(
                     PlaybackCommand.Next -> order.next(index, automatic = false)?.let { load(it) } ?: emit()
                     is PlaybackCommand.Seek -> seek(command.milliseconds)
                     is PlaybackCommand.ForgetTree -> forgetTree(command.uri)
+                    PlaybackCommand.CycleRepeat -> {
+                        order.repeat = when (order.repeat) {
+                            RepeatMode.OFF -> RepeatMode.ALL
+                            RepeatMode.ALL -> RepeatMode.ONE
+                            RepeatMode.ONE -> RepeatMode.OFF
+                        }
+                        emit()
+                    }
+                    PlaybackCommand.ToggleShuffle -> {
+                        order.changeShuffle(!order.shuffled, queue.size, index)
+                        emit()
+                    }
                     is PlaybackCommand.Repeat -> {
                         order.repeat = command.mode
                         emit()
@@ -123,6 +137,29 @@ internal class LocalPlaybackEngine(
         queue = tracks
         order.reset(queue.size, command.index, command.shuffled ?: order.shuffled)
         load(command.index)
+    }
+
+    private fun playQueued(command: PlaybackCommand.PlayQueued) {
+        val selected = order.indices.getOrNull(command.slot)
+        if (command.queueRevision != queueRevision || selected == null) {
+            emit()
+        } else if (selected != index) {
+            load(selected)
+        } else if (status == PlaybackStatus.PLAYING) {
+            emit()
+        } else {
+            resume()
+        }
+    }
+
+    private fun clearQueue() {
+        val current = queue.getOrNull(index)
+        if (current != null && queue.size > 1) {
+            queue = listOf(current)
+            index = 0
+            order.reset(queue.size, index)
+        }
+        emit()
     }
 
     private fun load(selected: Int, startWhenReady: Boolean = true, initialPosition: Int = 0) {
@@ -393,14 +430,15 @@ internal class LocalPlaybackEngine(
         active?.release()
     }
 
-    fun readQueue(callback: (List<Map<String, String?>>) -> Unit) {
+    fun readQueue(callback: (Map<String, Any>) -> Unit) {
         worker.post {
             val entries = order.indices.mapNotNull { index ->
                 queue.getOrNull(index)?.let {
                     mapOf("title" to it.title, "artist" to it.artist, "uri" to it.uri.toString())
                 }
             }
-            main.post { callback(entries) }
+            val snapshot = mapOf("revision" to queueRevision, "entries" to entries)
+            main.post { callback(snapshot) }
         }
     }
 
@@ -417,6 +455,7 @@ internal class LocalPlaybackEngine(
             queueRevision++
         }
         val track = queue.getOrNull(index)
+        val slot = order.indices.indexOf(index)
         val snapshot = PlaybackSnapshot(
             revision = revision,
             status = status,
@@ -427,7 +466,8 @@ internal class LocalPlaybackEngine(
             year = track?.year,
             queueRevision = queueRevision,
             statisticsRevision = statisticsRevision,
-            index = order.indices.indexOf(index),
+            index = slot,
+            nextArtworkUri = if (slot >= 0) order.indices.getOrNull(slot + 1)?.let { queue[it].uri } else null,
             count = queue.size,
             canPrevious = order.canPrevious(index),
             canNext = order.canNext(index),

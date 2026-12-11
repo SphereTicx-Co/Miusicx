@@ -38,7 +38,8 @@ class PlaybackService : Service() {
     private lateinit var pauseAction: PendingIntent
     private lateinit var previousAction: PendingIntent
     private lateinit var nextAction: PendingIntent
-    private lateinit var stopAction: PendingIntent
+    private lateinit var shuffleAction: PendingIntent
+    private lateinit var repeatAction: PendingIntent
     private lateinit var artwork: PlaybackArtwork
     private val libraryActivity by lazy { LibraryActivityStore.of(applicationContext) }
     private var latest = PlaybackSnapshot()
@@ -72,9 +73,14 @@ class PlaybackService : Service() {
         pauseAction = notificationAction(ACTION_PAUSE, 2)
         previousAction = notificationAction(ACTION_PREVIOUS, 3)
         nextAction = notificationAction(ACTION_NEXT, 4)
-        stopAction = notificationAction(ACTION_STOP, 5)
+        shuffleAction = notificationAction(ACTION_SHUFFLE, 5)
+        repeatAction = notificationAction(ACTION_REPEAT, 6)
         session = MediaSession(this, "Miusicx").apply {
             setSessionActivity(openApp)
+            setExtras(Bundle().apply {
+                putBoolean("android.media.playback.ALWAYS_RESERVE_SPACE_FOR.ACTION_SKIP_TO_PREVIOUS", true)
+                putBoolean("android.media.playback.ALWAYS_RESERVE_SPACE_FOR.ACTION_SKIP_TO_NEXT", true)
+            })
             setCallback(object : MediaSession.Callback() {
                 override fun onPlay() = handleMediaCommand(PlaybackCommand.Resume)
                 override fun onPause() = handleMediaCommand(PlaybackCommand.Pause)
@@ -85,7 +91,11 @@ class PlaybackService : Service() {
                     handleMediaCommand(PlaybackCommand.Seek(pos.coerceIn(0, Int.MAX_VALUE.toLong()).toInt()))
 
                 override fun onCustomAction(action: String, extras: Bundle?) {
-                    if (action == ACTION_PAUSE) handleMediaCommand(PlaybackCommand.Pause)
+                    when (action) {
+                        ACTION_PAUSE -> handleMediaCommand(PlaybackCommand.Pause)
+                        ACTION_SHUFFLE -> handleMediaCommand(PlaybackCommand.ToggleShuffle)
+                        ACTION_REPEAT -> handleMediaCommand(PlaybackCommand.CycleRepeat)
+                    }
                 }
             }, main)
         }
@@ -94,6 +104,7 @@ class PlaybackService : Service() {
                 latest = latest.copy(
                     year = latest.year ?: artwork.year,
                     artworkAvailable = artwork.bitmap != null,
+                    artworkPending = artwork.pending,
                     originalArtworkAvailable = artwork.originalAvailable,
                 )
                 listeners.toList().forEach { it(latest) }
@@ -131,7 +142,8 @@ class PlaybackService : Service() {
             ACTION_PAUSE -> handleMediaCommand(PlaybackCommand.Pause)
             ACTION_PREVIOUS -> handleMediaCommand(PlaybackCommand.Previous)
             ACTION_NEXT -> handleMediaCommand(PlaybackCommand.Next)
-            ACTION_STOP -> handleMediaCommand(PlaybackCommand.Stop)
+            ACTION_SHUFFLE -> handleMediaCommand(PlaybackCommand.ToggleShuffle)
+            ACTION_REPEAT -> handleMediaCommand(PlaybackCommand.CycleRepeat)
         }
         return START_NOT_STICKY
     }
@@ -148,7 +160,7 @@ class PlaybackService : Service() {
     internal fun replyArtwork(uri: String?, original: Boolean, send: (Any?) -> Unit) =
         artwork.reply(uri, original, send)
 
-    internal fun readQueue(callback: (List<Map<String, String?>>) -> Unit) = engine.readQueue(callback)
+    internal fun readQueue(callback: (Map<String, Any>) -> Unit) = engine.readQueue(callback)
 
     internal fun setFavorite(uri: String?, enabled: Boolean) {
         val active = latest.uri ?: return
@@ -160,7 +172,7 @@ class PlaybackService : Service() {
 
     internal fun submit(command: PlaybackCommand) {
         val startsAudio = when (command) {
-            is PlaybackCommand.PlayQueue -> true
+            is PlaybackCommand.PlayQueue, is PlaybackCommand.PlayQueued -> true
             PlaybackCommand.Resume -> latest.uri != null
             PlaybackCommand.Previous -> latest.canPrevious
             PlaybackCommand.Next -> latest.canNext
@@ -204,13 +216,17 @@ class PlaybackService : Service() {
 
     private fun onEngineState(state: PlaybackSnapshot, timingOnly: Boolean) {
         if (destroyed || state.revision != revision) return
-        if (!timingOnly) artwork.select(state.uri)
+        if (!timingOnly) {
+            artwork.select(state.uri)
+            artwork.preload(if (state.status == PlaybackStatus.PLAYING) state.nextArtworkUri else null)
+        }
         val favorite = if (state.uri == latest.uri) latest.favorite else state.uri?.let(libraryActivity::isFavorite) ?: false
         latest = state.copy(
             year = state.year ?: artwork.year,
             favorite = favorite,
             activityRevision = latest.activityRevision + if (state.statisticsRevision != latest.statisticsRevision) 1 else 0,
             artworkAvailable = artwork.bitmap != null,
+            artworkPending = artwork.pending,
             originalArtworkAvailable = artwork.originalAvailable,
         )
         listeners.toList().forEach { it(latest) }
@@ -254,11 +270,13 @@ class PlaybackService : Service() {
         }
         if (state.canPrevious) actions = actions or PlaybackState.ACTION_SKIP_TO_PREVIOUS
         if (state.canNext) actions = actions or PlaybackState.ACTION_SKIP_TO_NEXT
-        if (state.duration > 0) actions = actions or PlaybackState.ACTION_SEEK_TO
+        if (state.duration > 0 && (state.status == PlaybackStatus.PLAYING || state.status == PlaybackStatus.PAUSED)) {
+            actions = actions or PlaybackState.ACTION_SEEK_TO
+        }
 
         val metadata = MediaMetadata.Builder()
             .putString(MediaMetadata.METADATA_KEY_TITLE, state.title ?: "Miusicx")
-            .putString(MediaMetadata.METADATA_KEY_ARTIST, state.artist)
+            .putString(MediaMetadata.METADATA_KEY_ARTIST, state.artist ?: "Artista desconocido")
             .putString(MediaMetadata.METADATA_KEY_ALBUM, state.album)
             .putLong(MediaMetadata.METADATA_KEY_DURATION, state.duration.toLong())
         artwork.bitmap?.let { metadata.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, it) }
@@ -269,6 +287,10 @@ class PlaybackService : Service() {
             .setState(androidState, state.position.toLong(), if (state.status == PlaybackStatus.PLAYING) 1f else 0f)
         if (state.awaitingFocus) {
             playback.addCustomAction(ACTION_PAUSE, "Cancelar reanudación", android.R.drawable.ic_media_pause)
+        }
+        if (state.uri != null) {
+            playback.addCustomAction(ACTION_SHUFFLE, shuffleLabel(state), shuffleIcon(state))
+            playback.addCustomAction(ACTION_REPEAT, repeatLabel(state), repeatIcon(state))
         }
         session.setPlaybackState(playback.build())
     }
@@ -309,20 +331,41 @@ class PlaybackService : Service() {
             builder.addAction(android.R.drawable.ic_media_next, "Siguiente", nextAction)
             compactActions++
         }
-        style.setShowActionsInCompactView(*IntArray(compactActions.coerceAtLeast(1)) { it })
-        builder.addAction(android.R.drawable.ic_menu_close_clear_cancel, "Detener", stopAction)
+        if (compactActions > 0) style.setShowActionsInCompactView(*IntArray(compactActions) { it })
+        if (state.uri != null) {
+            builder.addAction(shuffleIcon(state), shuffleLabel(state), shuffleAction)
+            builder.addAction(repeatIcon(state), repeatLabel(state), repeatAction)
+        }
         artwork.bitmap?.let { builder.setLargeIcon(it) }
         if (state.duration > 0) builder.setProgress(state.duration, state.position, false)
         return builder
             .setSmallIcon(R.drawable.ic_playback_notification)
             .setContentTitle(state.title ?: "Miusicx")
-            .setContentText(listOfNotNull(state.artist, state.album).joinToString(" · "))
+            .setContentText(state.artist ?: if (state.uri != null) "Artista desconocido" else null)
             .setContentIntent(openApp)
             .setOnlyAlertOnce(true)
             .setOngoing(state.status != PlaybackStatus.PAUSED)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setStyle(style)
             .build()
+    }
+
+    private fun shuffleIcon(state: PlaybackSnapshot) =
+        if (state.shuffled) R.drawable.ic_session_shuffle_on else R.drawable.ic_session_shuffle
+
+    private fun shuffleLabel(state: PlaybackSnapshot) =
+        if (state.shuffled) "Aleatorio activado. Desactivar" else "Aleatorio desactivado. Activar"
+
+    private fun repeatIcon(state: PlaybackSnapshot) = when (state.repeat) {
+        RepeatMode.OFF -> R.drawable.ic_session_repeat
+        RepeatMode.ALL -> R.drawable.ic_session_repeat_all
+        RepeatMode.ONE -> R.drawable.ic_session_repeat_one
+    }
+
+    private fun repeatLabel(state: PlaybackSnapshot) = when (state.repeat) {
+        RepeatMode.OFF -> "Sin repetición. Repetir todo"
+        RepeatMode.ALL -> "Repitiendo todo. Repetir canción"
+        RepeatMode.ONE -> "Repitiendo canción. Desactivar repetición"
     }
 
     private fun notificationAction(action: String, requestCode: Int) = PendingIntent.getService(
@@ -358,6 +401,7 @@ class PlaybackService : Service() {
         const val ACTION_PAUSE = "com.sphereticx.miusicx.PLAYBACK_PAUSE"
         const val ACTION_PREVIOUS = "com.sphereticx.miusicx.PLAYBACK_PREVIOUS"
         const val ACTION_NEXT = "com.sphereticx.miusicx.PLAYBACK_NEXT"
-        const val ACTION_STOP = "com.sphereticx.miusicx.PLAYBACK_STOP"
+        const val ACTION_SHUFFLE = "com.sphereticx.miusicx.PLAYBACK_SHUFFLE"
+        const val ACTION_REPEAT = "com.sphereticx.miusicx.PLAYBACK_REPEAT"
     }
 }

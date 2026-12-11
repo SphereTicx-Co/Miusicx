@@ -12,15 +12,16 @@ Reproductor de música local de **SphereTicx** para Android. Organiza y escucha 
 
 ## Características
 
-- Biblioteca local por carpetas, álbumes y artistas, con búsqueda por título, artista o álbum.
+- Biblioteca local por carpetas, álbumes y artistas, con búsqueda local y filtros para canciones, álbumes, artistas y listas.
 - Reproducción en segundo plano con controles en la notificación y la pantalla de bloqueo.
 - Cola de reproducción, modo aleatorio, repetición y restauración de la sesión.
 - Listas manuales, favoritos, historial de escuchas y canciones añadidas recientemente.
 - Carátulas incrustadas, minirreproductor e interfaz oscura Inferno.
+- Retratos opcionales de Wikimedia Commons. Si activas las descargas, solo se consulta el nombre del artista y el retrato guardado queda disponible sin conexión.
 
 ## Descarga
 
-La compilación oficial está disponible para **Android ARM64**. Descarga el APK desde [GitHub Releases](https://github.com/SphereTicx-Co/Miusicx/releases).
+La compilación oficial está disponible para **Android ARM64**. Descarga el APK desde [la última versión publicada](https://github.com/SphereTicx-Co/Miusicx/releases/latest).
 
 ## Desarrollo
 

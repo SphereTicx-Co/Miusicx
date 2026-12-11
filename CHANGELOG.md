@@ -4,6 +4,31 @@ Historial de versiones públicas de Miusicx. El formato sigue [Keep a Changelog]
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-10
+
+### Added
+
+- Búsqueda local de canciones, álbumes, artistas y listas, con filtros por tipo.
+- Vistas de artistas y retratos opcionales de Wikimedia Commons con créditos y disponibilidad sin conexión. Las descargas se activan en la pantalla Artistas.
+
+### Changed
+
+- Reproductor Inferno con un fondo que toma los colores de la carátula, transiciones sincronizadas y posiciones estables cuando cambian los metadatos.
+- Selección directa de pistas en la cola. «Limpiar» conserva la pista activa y su posición. Se retiró «Guardar como lista».
+- Las listas muestran collages de carátulas, permiten añadir canciones desde el menú y mantienen la superficie oscura durante el reordenamiento.
+- Inicio incorpora un índice alfabético visible desde el principio que admite pulsación y arrastre. También se ajustaron los paneles de álbumes y la navegación en los detalles.
+- Los controles multimedia de Android sincronizan los saltos, reproducción, aleatorio y repetición con el motor. Los botones visibles dependen de la versión de Android y del fabricante.
+- El código se distribuye bajo GPL-3.0-only.
+
+### Performance
+
+- Caché acotada en disco y memoria para carátulas y retratos. Las carátulas se reutilizan según el tamaño del componente y se prepara por adelantado la de la siguiente pista.
+
+### Known Issues
+
+- Las pantallas de Letras y Temporizador están disponibles. La lectura de archivos LRC y el apagado programado siguen pendientes.
+- Las carátulas de archivos sin fecha de modificación o tamaño fiable solo se guardan durante la sesión.
+
 ## [0.2.0] - 2026-12-10
 
 ### Performance
@@ -35,5 +60,6 @@ Historial de versiones públicas de Miusicx. El formato sigue [Keep a Changelog]
 
 - El primer escaneo de bibliotecas grandes puede tardar.
 
+[0.3.0]: https://github.com/SphereTicx-Co/Miusicx/releases/tag/v0.3.0
 [0.2.0]: https://github.com/SphereTicx-Co/Miusicx/releases/tag/v0.2.0
 [0.1.0]: https://github.com/SphereTicx-Co/Miusicx/releases/tag/v0.1.0

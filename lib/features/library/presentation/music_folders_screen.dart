@@ -193,6 +193,7 @@ class LibraryOverview extends StatelessWidget {
     required this.controller,
     required this.playback,
     this.onFolders,
+    required this.onArtists,
   });
 
   final LibraryScan? result;
@@ -200,6 +201,7 @@ class LibraryOverview extends StatelessWidget {
   final LibraryController controller;
   final PlaybackController playback;
   final VoidCallback? onFolders;
+  final VoidCallback onArtists;
 
   void _open(
     BuildContext context,
@@ -244,48 +246,7 @@ class LibraryOverview extends StatelessWidget {
         sortedArtists.length == 1
             ? '1 artista'
             : '${sortedArtists.length} artistas',
-        () => Navigator.of(context).push<void>(
-          MaterialPageRoute(
-            builder: (context) => Scaffold(
-              appBar: AppBar(title: const Text('Artistas')),
-              bottomNavigationBar: SafeArea(
-                top: false,
-                child: MiniPlayer(controller: playback),
-              ),
-              body: SafeArea(
-                child: InfernoWidth(
-                  child: sortedArtists.isEmpty
-                      ? const Center(
-                          child: Text('Aún no hay canciones en la biblioteca.'),
-                        )
-                      : ListView.builder(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: Inferno.gutter,
-                          ),
-                          itemCount: sortedArtists.length,
-                          itemBuilder: (context, i) {
-                            final artist = sortedArtists[i];
-                            return ListTile(
-                              leading: const Icon(LucideIcons.mic),
-                              title: Text(artist.name),
-                              subtitle: Text(songCount(artist.songs.length)),
-                              trailing: const Icon(
-                                LucideIcons.chevronRight,
-                                size: 18,
-                              ),
-                              onTap: () => _open(
-                                context,
-                                artist.name,
-                                () => artist.songs,
-                              ),
-                            );
-                          },
-                        ),
-                ),
-              ),
-            ),
-          ),
-        ),
+        onArtists,
       ),
       (
         LucideIcons.chartNoAxesCombined,

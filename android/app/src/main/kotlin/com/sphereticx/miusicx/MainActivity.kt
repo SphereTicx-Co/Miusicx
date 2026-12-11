@@ -7,6 +7,7 @@ import io.flutter.embedding.engine.FlutterEngine
 class MainActivity : FlutterActivity() {
     private var musicLibrary: MusicLibraryChannel? = null
     private var playback: LocalPlaybackChannel? = null
+    private var artistPortraits: ArtistPortraitChannel? = null
     private var playlists: PlaylistChannel? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -16,6 +17,7 @@ class MainActivity : FlutterActivity() {
         playback = player
         musicLibrary = MusicLibraryChannel(this, messenger, player::forgetTree)
         playlists = PlaylistChannel(this, messenger)
+        artistPortraits = ArtistPortraitChannel(this, messenger)
     }
 
     @Suppress("DEPRECATION")
@@ -31,6 +33,8 @@ class MainActivity : FlutterActivity() {
         playback = null
         playlists?.close()
         playlists = null
+        artistPortraits?.close()
+        artistPortraits = null
         super.cleanUpFlutterEngine(flutterEngine)
     }
 }

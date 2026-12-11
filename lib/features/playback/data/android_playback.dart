@@ -25,6 +25,7 @@ class AndroidPlayback {
       activityRevision: data['activityRevision'] as int? ?? 0,
       queueRevision: data['queueRevision'] as int? ?? 0,
       trackUri: data['trackUri'] as String?,
+      artworkPending: data['artworkPending'] == true,
       artworkAvailable: data['artworkAvailable'] == true,
       originalArtworkAvailable: data['originalArtworkAvailable'] == true,
       hasTrack: data['hasTrack'] as bool,
@@ -61,6 +62,13 @@ class AndroidPlayback {
     ],
   });
 
+  Future<void> playQueued(int slot, int queueRevision) =>
+      _commands.invokeMethod<void>('playQueued', {
+        'slot': slot,
+        'queueRevision': queueRevision,
+      });
+
+  Future<void> clearQueue() => _commands.invokeMethod<void>('clearQueue');
   Future<void> pause() => _commands.invokeMethod<void>('pause');
   Future<void> resume() => _commands.invokeMethod<void>('resume');
   Future<void> stop() => _commands.invokeMethod<void>('stop');
@@ -69,10 +77,8 @@ class AndroidPlayback {
   Future<void> seek(Duration position) => _commands.invokeMethod<void>('seek', {
     'milliseconds': position.inMilliseconds,
   });
-  Future<void> repeat(PlaybackRepeat mode) =>
-      _commands.invokeMethod<void>('repeat', {'mode': mode.name});
-  Future<void> shuffle(bool enabled) =>
-      _commands.invokeMethod<void>('shuffle', {'enabled': enabled});
+  Future<void> cycleRepeat() => _commands.invokeMethod<void>('cycleRepeat');
+  Future<void> toggleShuffle() => _commands.invokeMethod<void>('toggleShuffle');
   Future<Uint8List?> artwork(String uri) =>
       _commands.invokeMethod<Uint8List>('artwork', {'uri': uri});
 
@@ -90,18 +96,22 @@ class AndroidPlayback {
           );
   }
 
-  Future<List<PlaybackQueueItem>> readQueue() async {
-    final rows = await _commands.invokeListMethod<Map<Object?, Object?>>(
-      'queue',
+  Future<PlaybackQueue> readQueue() async {
+    final snapshot = await _commands.invokeMapMethod<String, Object?>('queue');
+    final rows = (snapshot?['entries'] as List<Object?>?) ?? const [];
+    return (
+      revision: snapshot?['revision'] as int? ?? -1,
+      entries: [
+        for (final row in rows.whereType<Map<Object?, Object?>>())
+          PlaybackQueueItem(
+            row['title'] as String?,
+            row['artist'] as String?,
+            uri: row['uri'] is String
+                ? Uri.tryParse(row['uri'] as String)
+                : null,
+          ),
+      ],
     );
-    return [
-      for (final row in rows ?? const [])
-        PlaybackQueueItem(
-          row['title'] as String?,
-          row['artist'] as String?,
-          uri: row['uri'] is String ? Uri.tryParse(row['uri'] as String) : null,
-        ),
-    ];
   }
 
   Future<void> favorite(String uri, bool enabled) => _commands

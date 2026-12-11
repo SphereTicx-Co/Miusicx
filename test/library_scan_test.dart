@@ -86,11 +86,115 @@ void main() {
 
       await tester.tap(find.byTooltip('Buscar música'));
       await tester.pumpAndSettle();
+      expect(
+        find.text('Escribe un título, artista, álbum o lista'),
+        findsOneWidget,
+      );
       await tester.enterText(find.byType(EditableText), 'cancion prueba');
       await tester.pumpAndSettle();
       expect(find.text('Canción de prueba'), findsOneWidget);
     },
   );
+
+  testWidgets('Inicio mantiene el índice en las canciones y admite arrastre', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 720);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    _mock((call) async {
+      if (call.method == 'artwork') return null;
+      return {
+        'folders': [_folder],
+        'tracks': [
+          for (final letter in ['A', 'B', 'C', 'D'])
+            for (var i = 0; i < 12; i++)
+              {
+                ..._track,
+                'id': 'id$letter$i',
+                'uri': 'content://provider/document/$letter$i',
+                'title': '$letter pista $i',
+              },
+        ],
+      };
+    });
+
+    await tester.pumpWidget(const MiusicxApp());
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(tester.getSize(find.text('Reproducir')).width, greaterThan(0));
+    final chips = ['Todas', 'Recientes', 'Más escuchadas', 'A–Z'];
+    final chipCenters = [
+      for (final chip in chips) tester.getCenter(find.text(chip)).dy,
+    ];
+    expect(chipCenters.toSet(), hasLength(1));
+
+    final first = find.text('A');
+    final last = find.text('D');
+    expect(
+      tester.getTopLeft(first).dy,
+      greaterThan(tester.getBottomLeft(find.text('Todas las canciones')).dy),
+    );
+    final from = tester.getCenter(first);
+    final to = tester.getCenter(last);
+    final finger = await tester.startGesture(from);
+    await tester.pumpAndSettle();
+    await finger.moveTo(to);
+    await tester.pumpAndSettle();
+    await finger.up();
+    await tester.pumpAndSettle();
+
+    expect(find.text('D pista 0').hitTestable(), findsOneWidget);
+    expect(find.text('A pista 0').hitTestable(), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Inicio amplía el índice sin ocultarlo al mostrar recientes', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 542);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    _mock((call) async {
+      if (call.method == 'artwork') return null;
+      return {
+        'folders': [_folder],
+        'tracks': [
+          for (final letter in 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split(''))
+            for (var i = 0; i < 3; i++)
+              {
+                ..._track,
+                'id': 'id$letter$i',
+                'uri': 'content://provider/document/$letter$i',
+                'title': '$letter pista $i',
+              },
+        ],
+        'activity': {
+          'tracks': {
+            'idA1': [100, 200, 1],
+          },
+        },
+      };
+    });
+
+    await tester.pumpWidget(const MiusicxApp());
+    await tester.pumpAndSettle();
+    expect(find.text('Escuchadas recientemente'), findsOneWidget);
+    final a = find.text('A');
+    final z = find.text('Z');
+    expect(a.hitTestable(), findsOneWidget);
+    expect(z.hitTestable(), findsOneWidget);
+    final initial = tester.getCenter(z).dy - tester.getCenter(a).dy;
+
+    await tester.dragFrom(const Offset(170, 365), const Offset(0, -310));
+    await tester.pumpAndSettle();
+    expect(a.hitTestable(), findsOneWidget);
+    expect(z.hitTestable(), findsOneWidget);
+    final expanded = tester.getCenter(z).dy - tester.getCenter(a).dy;
+    expect(expanded, greaterThan(initial));
+  });
 
   test(
     'lee la actividad, une favoritos por ID y filtra pistas no disponibles',

@@ -1,5 +1,6 @@
-import 'dart:math' show max;
+import 'dart:math' show max, min;
 
+import 'package:flutter/rendering.dart' show SliverConstraints;
 import 'package:lucide_flutter/lucide_flutter.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -15,7 +16,9 @@ import '../data/library_artwork.dart';
 import '../domain/library_catalog.dart';
 import '../domain/library_scan.dart';
 import '../domain/local_track.dart';
+import 'artist_screens.dart';
 import 'collection_widgets.dart';
+import 'library_search.dart';
 import 'library_controller.dart';
 import 'music_folders_screen.dart';
 
@@ -43,7 +46,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
   void _indexLibrary(LibraryScan result) {
     final ordered = [
       for (final track in result.tracks)
-        (track: track, title: _normalized(track.title?.trim() ?? 'Sin título')),
+        (
+          track: track,
+          title: normalizeLibraryText(track.title?.trim() ?? 'Sin título'),
+        ),
     ]..sort((a, b) => a.title.compareTo(b.title));
     _alphabetIndex.clear();
     for (var i = 0; i < ordered.length; i++) {
@@ -58,6 +64,46 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   final _homeScroll = ScrollController();
+  final _songsStart = ValueNotifier<double?>(null);
+  String? _pendingLetter;
+  double? _layoutSongsStart;
+
+  void _jumpToLetter(String letter, double rowHeight) {
+    if (_filter == _HomeFilter.alphabetic && _pendingLetter == null) {
+      _jumpSongs(letter, rowHeight);
+      return;
+    }
+    _pendingLetter = letter;
+    if (_filter != _HomeFilter.alphabetic) {
+      setState(() => _filter = _HomeFilter.alphabetic);
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _pendingLetter != letter) return;
+      _pendingLetter = null;
+      if (_filter == _HomeFilter.alphabetic) _jumpSongs(letter, rowHeight);
+    });
+  }
+
+  void _jumpSongs(String letter, double rowHeight) {
+    final start = _layoutSongsStart;
+    final index = _alphabetIndex[letter];
+    if (start == null || index == null || !_homeScroll.hasClients) return;
+    final position = _homeScroll.position;
+    _homeScroll.jumpTo(
+      (start + index * rowHeight).clamp(0.0, position.maxScrollExtent),
+    );
+  }
+
+  Widget _markSongsStart(BuildContext context, SliverConstraints constraints) {
+    final start = _layoutSongsStart = constraints.precedingScrollExtent;
+    if (_songsStart.value != start) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _songsStart.value = start;
+      });
+    }
+    return const SliverToBoxAdapter();
+  }
+
   var _filter = _HomeFilter.all;
   int _lastActivityRevision = 0;
 
@@ -72,15 +118,73 @@ class _LibraryScreenState extends State<LibraryScreen> {
     _playback.playQueue(tracks, index, shuffled: shuffled);
   }
 
-  Future<void> _search() async {
-    final songs = _songs;
-    final track = await showSearch<LocalTrack?>(
-      context: context,
-      delegate: _SongSearch(songs: songs, artwork: _artwork),
+  Widget _detailDock(InfernoDestination selected) => InfernoDock(
+    miniPlayer: MiniPlayer(controller: _playback),
+    selected: selected,
+    onDestination: (destination) {
+      Navigator.of(context).popUntil((route) => route.isFirst);
+      _artwork.discardOffscreenRequests();
+      if (destination == InfernoDestination.playlists) _playlists.load();
+      setState(() => _destination = destination);
+    },
+  );
+
+  void _push(Widget page) =>
+      Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) => page));
+
+  void _openAlbum(MusicAlbum album) => _push(
+    AlbumDetail(
+      keyValue: album.key,
+      library: _controller,
+      artwork: _artwork,
+      playback: _playback,
+      dock: _detailDock(InfernoDestination.albums),
+      onSearch: _search,
+    ),
+  );
+
+  void _openArtist(LibraryArtist artist) => _push(
+    ArtistDetail(
+      artist: artist,
+      activity: _controller.activity,
+      playback: _playback,
+      dock: _detailDock(InfernoDestination.library),
+      onSearch: _search,
+      onAlbum: _openAlbum,
+    ),
+  );
+
+  void _openSettingsFromDetail() {
+    Navigator.of(context).popUntil((route) => route.isFirst);
+    _showSettings();
+  }
+
+  void _search() {
+    if (_controller.busy || _controller.result == null) return;
+    _playlists.load();
+    _push(
+      LibrarySearch(
+        catalog: _catalog,
+        albums: _albums ??= MusicAlbum.group(_songs),
+        playlists: _playlists,
+        playback: _playback,
+        dock: _detailDock(_destination),
+        onSettings: _openSettingsFromDetail,
+        onAlbum: _openAlbum,
+        onArtist: _openArtist,
+        onPlaylist: (list) => _push(
+          PlaylistDetail(
+            id: list.id,
+            playlists: _playlists,
+            library: _controller,
+            artwork: _artwork,
+            playback: _playback,
+            dock: _detailDock(InfernoDestination.playlists),
+            onSearch: _search,
+          ),
+        ),
+      ),
     );
-    if (!mounted || track == null) return;
-    final index = _songs.indexWhere((song) => song.id == track.id);
-    if (index >= 0) _play(_songs, index);
   }
 
   @override
@@ -94,6 +198,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   @override
   void dispose() {
     _homeScroll.dispose();
+    _songsStart.dispose();
     _playback.controls.removeListener(_onActivityChanged);
     _playback.dispose();
     _playlists.dispose();
@@ -169,12 +274,16 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   ? const []
                   : (_albums ??= MusicAlbum.group(result.tracks)),
               artwork: _artwork,
+              detailDock: _detailDock(InfernoDestination.albums),
+              onSearch: _search,
               playback: _playback,
             ),
             InfernoDestination.playlists => PlaylistsView(
               playlists: _playlists,
               library: _controller,
               artwork: _artwork,
+              detailDock: _detailDock(InfernoDestination.playlists),
+              onSearch: _search,
               playback: _playback,
             ),
             InfernoDestination.library => LibraryOverview(
@@ -182,6 +291,17 @@ class _LibraryScreenState extends State<LibraryScreen> {
               controller: _controller,
               playback: _playback,
               catalog: result == null ? LibraryCatalog(const []) : _catalog,
+              onArtists: () => _push(
+                ArtistsScreen(
+                  catalog: _catalog,
+                  activity: _controller.activity,
+                  playback: _playback,
+                  dock: _detailDock(InfernoDestination.library),
+                  onSearch: _search,
+                  onSettings: _openSettingsFromDetail,
+                  onArtist: _openArtist,
+                ),
+              ),
               onFolders: _controller.busy ? null : _showSettings,
             ),
           },
@@ -238,6 +358,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         (incomplete ? 'Revisa el acceso a tus carpetas en Ajustes.' : null);
     return InfernoWidth(
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Expanded(
             child: CustomScrollView(
@@ -280,29 +401,33 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     padding: const EdgeInsets.symmetric(
                       horizontal: Inferno.gutter,
                     ),
-                    child: Wrap(
-                      spacing: 6,
-                      children: [
-                        for (final filter in _HomeFilter.values)
-                          ChoiceChip(
-                            selected: _filter == filter,
-                            showCheckmark: false,
-                            backgroundColor: Inferno.surface,
-                            selectedColor: Inferno.red,
-                            side: BorderSide.none,
-                            labelPadding: const EdgeInsets.symmetric(
-                              horizontal: 3,
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        spacing: 6,
+                        children: [
+                          for (final filter in _HomeFilter.values)
+                            ChoiceChip(
+                              selected: _filter == filter,
+                              showCheckmark: false,
+                              backgroundColor: Inferno.surface,
+                              selectedColor: Inferno.red,
+                              side: BorderSide.none,
+                              labelPadding: const EdgeInsets.symmetric(
+                                horizontal: 3,
+                              ),
+                              label: Text(filter.label),
+                              labelStyle: Theme.of(context).textTheme.labelSmall
+                                  ?.copyWith(
+                                    color: _filter == filter
+                                        ? Inferno.background
+                                        : Inferno.ink,
+                                  ),
+                              onSelected: (_) =>
+                                  setState(() => _filter = filter),
                             ),
-                            label: Text(filter.label),
-                            labelStyle: Theme.of(context).textTheme.labelSmall
-                                ?.copyWith(
-                                  color: _filter == filter
-                                      ? Inferno.background
-                                      : Inferno.ink,
-                                ),
-                            onSelected: (_) => setState(() => _filter = filter),
-                          ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -319,10 +444,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
                           : 'Aún no hay reproducciones registradas.',
                     ),
                   ),
+                if (letters.isNotEmpty)
+                  SliverLayoutBuilder(builder: _markSongsStart),
                 SliverPadding(
                   padding: EdgeInsetsDirectional.only(
                     start: Inferno.gutter,
-                    end: letters.isEmpty ? Inferno.gutter : 0,
+                    end: letters.isEmpty ? Inferno.gutter : 4,
                     bottom: 12,
                   ),
                   sliver: SliverFixedExtentList.builder(
@@ -387,57 +514,38 @@ class _LibraryScreenState extends State<LibraryScreen> {
             ),
           ),
           if (letters.isNotEmpty)
-            Align(
-              alignment: Alignment.bottomCenter,
-              child: FractionallySizedBox(
-                heightFactor: .64,
-                child: SizedBox(
-                  width: 28,
-                  child: ListView.builder(
-                    padding: const EdgeInsets.symmetric(vertical: 4),
-                    primary: false,
-                    shrinkWrap: true,
-                    itemExtent: max(
-                      20.0,
-                      MediaQuery.textScalerOf(context).scale(13),
-                    ),
-                    itemCount: letters.length,
-                    itemBuilder: (context, i) {
-                      final letter = letters[i];
-                      return Semantics(
-                        button: true,
-                        label: 'Ir a $letter',
-                        child: InkWell(
-                          onTap: () {
-                            if (_filter != _HomeFilter.alphabetic) {
-                              setState(() => _filter = _HomeFilter.alphabetic);
-                            }
-                            WidgetsBinding.instance.addPostFrameCallback((_) {
-                              if (!_homeScroll.hasClients) return;
-                              final position = _homeScroll.position;
-                              final first = max(
-                                0.0,
-                                position.maxScrollExtent +
-                                    position.viewportDimension -
-                                    tracks.length * rowHeight -
-                                    12,
-                              );
-                              _homeScroll.jumpTo(
-                                (first + _alphabetIndex[letter]! * rowHeight)
-                                    .clamp(0.0, position.maxScrollExtent),
-                              );
-                            });
-                          },
-                          child: Center(
-                            child: Text(
-                              letter,
-                              style: Theme.of(context).textTheme.labelSmall,
-                            ),
-                          ),
+            SizedBox(
+              width: 30,
+              child: LayoutBuilder(
+                builder: (context, constraints) => ListenableBuilder(
+                  listenable: Listenable.merge([_homeScroll, _songsStart]),
+                  builder: (context, _) {
+                    final offset = _homeScroll.hasClients
+                        ? _homeScroll.offset
+                        : 0.0;
+                    final height = constraints.maxHeight;
+                    final listTop = (_songsStart.value ?? height) - offset;
+                    final preferred = min(height, letters.length * 18.0);
+                    final usable = max(
+                      height - max(0.0, listTop),
+                      min(preferred, letters.length * 8.5),
+                    );
+                    final length = min(preferred, usable);
+                    if (length <= 0) return const SizedBox.shrink();
+                    final top = listTop.clamp(0.0, height - length);
+                    return Padding(
+                      padding: EdgeInsets.only(top: top),
+                      child: Align(
+                        alignment: Alignment.topCenter,
+                        child: _SongAlphabet(
+                          letters: letters,
+                          extent: length / letters.length,
+                          onLetter: (letter) =>
+                              _jumpToLetter(letter, rowHeight),
                         ),
-                      );
-                    },
-                  ),
+                      ),
+                    );
+                  },
                 ),
               ),
             ),
@@ -445,6 +553,95 @@ class _LibraryScreenState extends State<LibraryScreen> {
       ),
     );
   }
+}
+
+class _SongAlphabet extends StatefulWidget {
+  const _SongAlphabet({
+    required this.letters,
+    required this.extent,
+    required this.onLetter,
+  });
+
+  final List<String> letters;
+  final double extent;
+  final ValueChanged<String> onLetter;
+
+  @override
+  State<_SongAlphabet> createState() => _SongAlphabetState();
+}
+
+class _SongAlphabetState extends State<_SongAlphabet> {
+  String? _active;
+  int? _pointer;
+  double _origin = 0;
+  double _extent = 0;
+
+  void _select(PointerEvent event) {
+    final index = ((event.position.dy - _origin) / _extent).floor().clamp(
+      0,
+      widget.letters.length - 1,
+    );
+    final letter = widget.letters[index];
+    if (letter == _active) return;
+    setState(() => _active = letter);
+    widget.onLetter(letter);
+  }
+
+  void _end(PointerEvent event) {
+    if (event.pointer != _pointer) return;
+    setState(() {
+      _pointer = null;
+      _active = null;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => Listener(
+    behavior: HitTestBehavior.opaque,
+    onPointerDown: (event) {
+      if (_pointer != null) return;
+      _pointer = event.pointer;
+      _origin = event.position.dy - event.localPosition.dy;
+      _extent = widget.extent;
+      _select(event);
+    },
+    onPointerMove: (event) {
+      if (_pointer == event.pointer) _select(event);
+    },
+    onPointerUp: _end,
+    onPointerCancel: _end,
+    child: SizedBox(
+      width: 30,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (final letter in widget.letters)
+            Semantics(
+              button: true,
+              label: 'Ir a $letter',
+              onTap: () => widget.onLetter(letter),
+              excludeSemantics: true,
+              child: SizedBox(
+                height: widget.extent,
+                child: Center(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      letter,
+                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                        color: _active == letter
+                            ? Inferno.orange
+                            : Inferno.muted,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    ),
+  );
 }
 
 enum _HomeFilter {
@@ -455,91 +652,6 @@ enum _HomeFilter {
 
   const _HomeFilter(this.label);
   final String label;
-}
-
-const _accented = 'áéíóúüñàèìòùäëïöâêîôû';
-final _accentPattern = RegExp('[$_accented]');
-final _querySpaces = RegExp(r'\s+');
-
-String _normalized(String text) {
-  const plain = 'aeiouunaeiouaeioaeiou';
-  return text.toLowerCase().replaceAllMapped(
-    _accentPattern,
-    (match) => plain[_accented.indexOf(match[0]!)],
-  );
-}
-
-class _SongSearch extends SearchDelegate<LocalTrack?> {
-  _SongSearch({required this.songs, required this.artwork})
-    : super(searchFieldLabel: 'Buscar música');
-
-  final List<LocalTrack> songs;
-  final LibraryArtwork artwork;
-  late final _entries = [
-    for (final track in songs)
-      (
-        track: track,
-        text: _normalized(
-          [track.title, track.artist, track.album].nonNulls.join(' '),
-        ),
-      ),
-  ];
-  String? _previousQuery;
-  List<LocalTrack> _matches = const [];
-
-  List<LocalTrack> _find(String input) {
-    final normalized = _normalized(input.trim());
-    if (normalized == _previousQuery) return _matches;
-    _previousQuery = normalized;
-    if (normalized.isEmpty) return _matches = songs;
-    final terms = normalized.split(_querySpaces);
-    return _matches = [
-      for (final entry in _entries)
-        if (terms.every(entry.text.contains)) entry.track,
-    ];
-  }
-
-  @override
-  Widget buildLeading(BuildContext context) => IconButton(
-    tooltip: 'Cerrar búsqueda',
-    icon: const Icon(LucideIcons.arrowLeft),
-    onPressed: () => close(context, null),
-  );
-
-  @override
-  List<Widget> buildActions(BuildContext context) => [
-    if (query.isNotEmpty)
-      IconButton(
-        tooltip: 'Borrar búsqueda',
-        icon: const Icon(LucideIcons.x),
-        onPressed: () => query = '',
-      ),
-  ];
-
-  @override
-  Widget buildResults(BuildContext context) => buildSuggestions(context);
-
-  @override
-  Widget buildSuggestions(BuildContext context) {
-    final matches = _find(query);
-    if (matches.isEmpty) {
-      return const Center(child: Text('No se encontraron canciones.'));
-    }
-    return InfernoWidth(
-      child: ListView.builder(
-        padding: const EdgeInsets.symmetric(horizontal: Inferno.gutter),
-        itemCount: matches.length,
-        itemBuilder: (context, i) {
-          final track = matches[i];
-          return LibraryTrackTile(
-            track: track,
-            artwork: artwork.track(track.uri),
-            onPlay: () => close(context, track),
-          );
-        },
-      ),
-    );
-  }
 }
 
 class _LibraryMessage extends StatelessWidget {

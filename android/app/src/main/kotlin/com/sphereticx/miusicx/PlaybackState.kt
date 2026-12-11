@@ -11,6 +11,7 @@ internal data class PlaybackSnapshot(
     val revision: Long = 0,
     val status: PlaybackStatus = PlaybackStatus.IDLE,
     val uri: Uri? = null,
+    val nextArtworkUri: Uri? = null,
     val title: String? = null,
     val artist: String? = null,
     val album: String? = null,
@@ -28,6 +29,7 @@ internal data class PlaybackSnapshot(
     val position: Int = 0,
     val duration: Int = 0,
     val awaitingFocus: Boolean = false,
+    val artworkPending: Boolean = false,
     val artworkAvailable: Boolean = false,
     val originalArtworkAvailable: Boolean = false,
     val error: String? = null,
@@ -42,6 +44,7 @@ internal data class PlaybackSnapshot(
         "activityRevision" to activityRevision,
         "queueRevision" to queueRevision,
         "trackUri" to uri?.toString(),
+        "artworkPending" to artworkPending,
         "artworkAvailable" to artworkAvailable,
         "originalArtworkAvailable" to originalArtworkAvailable,
         "hasTrack" to (uri != null),
@@ -64,10 +67,14 @@ internal sealed interface PlaybackCommand {
         val index: Int,
         val shuffled: Boolean? = null,
     ) : PlaybackCommand
+    data class PlayQueued(val slot: Int, val queueRevision: Int) : PlaybackCommand
+    data object ClearQueue : PlaybackCommand
     data class Seek(val milliseconds: Int) : PlaybackCommand
     data class ForgetTree(val uri: String) : PlaybackCommand
     data class Repeat(val mode: RepeatMode) : PlaybackCommand
     data class Shuffle(val enabled: Boolean) : PlaybackCommand
+    data object ToggleShuffle : PlaybackCommand
+    data object CycleRepeat : PlaybackCommand
     data object Pause : PlaybackCommand
     data object Resume : PlaybackCommand
     data object Stop : PlaybackCommand

@@ -7,12 +7,11 @@ import android.graphics.Color
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Handler
+import android.provider.DocumentsContract.Document
 import android.provider.DocumentsContract
-import android.util.LruCache
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
-import java.util.zip.CRC32
 
 internal class PlaybackArtwork(
     private val context: Context,
@@ -20,11 +19,21 @@ internal class PlaybackArtwork(
     private val onAvailable: () -> Unit,
 ) {
     private val executor = Executors.newSingleThreadExecutor()
-    private val paletteCache = LruCache<Pair<Int, Long>, List<Int>>(32)
     private var task: Future<*>? = null
+    private var preloadTask: Future<*>? = null
+    private var nextUri: Uri? = null
+    private val warmNext = Runnable {
+        val source = nextUri ?: return@Runnable
+        preloadTask = executor.submit {
+            runCatching { cover(context, source, PLAYER_SIDE) }
+        }
+    }
     private var selection = 0L
     private var uri: Uri? = null
     private var image: Artwork? = null
+
+    var pending = false
+        private set
 
     val bitmap get() = image?.thumbnail?.bitmap
     val year get() = image?.year
@@ -42,24 +51,28 @@ internal class PlaybackArtwork(
 
     fun select(source: Uri?) {
         if (uri == source) return
+        preload(null)
         uri = source
         image = null
+        pending = source != null
         val request = ++selection
         task?.cancel(true)
         task = if (source == null) null else executor.submit {
             val decoded = runCatching {
-                withRetriever(context, source) { retriever ->
-                    val original = retriever.embeddedPicture
-                    val year = embeddedYear(retriever)
-                    val colors = if (original == null) emptyList() else {
-                        val key = original.size to CRC32().apply { update(original) }.value
-                        paletteCache.get(key) ?: readPalette(original).also { paletteCache.put(key, it) }
+                val stamp = readStamp(context, source) ?: ArtworkStamp(0, -1)
+                val player = cover(context, source, PLAYER_SIDE, stamp)
+                val small = player?.bytes?.let { large ->
+                    val bytes = if (stamp.reliable) cover(context, source, SESSION_SIDE, stamp)?.bytes
+                        else detailedThumbnail(large, SESSION_SIDE)
+                    bytes?.let { data ->
+                        BitmapFactory.decodeByteArray(data, 0, data.size)?.let { Thumbnail(it, data) }
                     }
-                    Artwork(original, original?.let { thumbnail(it, 320) }, colors, year)
                 }
+                Artwork(player?.bytes, small, player?.palette.orEmpty(), player?.year)
             }.getOrNull()
             main.post {
-                if (selection == request && decoded != null) {
+                if (selection == request) {
+                    pending = false
                     image = decoded
                     onAvailable()
                 }
@@ -67,9 +80,17 @@ internal class PlaybackArtwork(
         }
     }
 
+    fun preload(source: Uri?) {
+        if (source == nextUri) return
+        nextUri = source
+        main.removeCallbacks(warmNext)
+        preloadTask?.cancel(true)
+        if (source != null && source != uri) main.postDelayed(warmNext, 850L)
+    }
+
     fun close() {
         select(null)
-        paletteCache.evictAll()
+        preload(null)
         executor.shutdownNow()
     }
 
@@ -82,19 +103,71 @@ internal class PlaybackArtwork(
     )
 
     companion object {
-        private const val MAX_THUMBNAIL_SOURCE_BYTES = 8 * 1024 * 1024
+        private const val LIST_SIDE = 192
+        private const val SESSION_SIDE = 320
+        private const val DETAIL_SIDE = 640
+        private const val PLAYER_SIDE = 1200
+        private val variants = listOf(LIST_SIDE, SESSION_SIDE, DETAIL_SIDE, PLAYER_SIDE)
 
         fun embeddedYear(retriever: MediaMetadataRetriever): Int? =
             sequenceOf(MediaMetadataRetriever.METADATA_KEY_YEAR, MediaMetadataRetriever.METADATA_KEY_DATE)
                 .mapNotNull { key -> retriever.extractMetadata(key)?.trim()?.take(4)?.toIntOrNull() }
                 .firstOrNull { it in 1000..9999 }
 
-        fun listThumbnail(context: Context, source: Uri, sharp: Boolean): ByteArray? =
-            withRetriever(context, source) { retriever ->
-                val picture = retriever.embeddedPicture ?: return@withRetriever null
-                detailedThumbnail(picture, if (sharp) 640 else 192)
+        fun listThumbnail(context: Context, source: Uri, sharp: Boolean, stamp: ArtworkStamp?): ByteArray? =
+            cover(context, source, if (sharp) DETAIL_SIDE else LIST_SIDE, stamp)?.bytes
+
+        private fun cover(
+            context: Context, source: Uri, side: Int, stampHint: ArtworkStamp? = null,
+        ): CachedArtwork? {
+            if (Thread.currentThread().isInterrupted || !hasReadGrant(context, source)) return null
+            val stamp = stampHint ?: readStamp(context, source)
+            val cache = ArtworkDiskCache.of(context)
+            val key = stamp?.takeIf { it.reliable }?.let { cache.key(source, it) }
+            if (key != null) {
+                cache.read(key, side)?.let { return it }
+                for (size in variants.filter { it > side }) {
+                    val larger = cache.read(key, size) ?: continue
+                    val bytes = larger.bytes?.let { detailedThumbnail(it, side) }
+                    if (larger.bytes != null && bytes == null) continue
+                    val image = CachedArtwork(bytes, larger.year)
+                    cache.write(key, side, image)
+                    return image
+                }
+                cache.read(key, 0)?.let { return it }
             }
 
+            val image = withRetriever(context, source) { retriever ->
+                val embedded = retriever.embeddedPicture
+                val bytes = embedded?.let { detailedThumbnail(it, side) }
+                if (embedded != null && bytes == null) return@withRetriever null
+                CachedArtwork(bytes, embeddedYear(retriever),
+                    if (side == PLAYER_SIDE && bytes != null) readPalette(bytes) else emptyList())
+            } ?: return null
+            if (key != null && !Thread.currentThread().isInterrupted) cache.write(key, if (image.bytes == null) 0 else side, image)
+            return image
+        }
+
+        private fun readStamp(context: Context, source: Uri): ArtworkStamp? = runCatching {
+            context.contentResolver.query(
+                source, arrayOf(Document.COLUMN_LAST_MODIFIED, Document.COLUMN_SIZE), null, null, null,
+            )?.use {
+                if (!it.moveToFirst()) return@use null
+                val modified = it.getColumnIndex(Document.COLUMN_LAST_MODIFIED)
+                val size = it.getColumnIndex(Document.COLUMN_SIZE)
+                if (modified < 0 || size < 0 || it.isNull(modified) || it.isNull(size)) null
+                else ArtworkStamp(it.getLong(modified), it.getLong(size))
+            }
+        }.getOrNull()
+
+        private fun hasReadGrant(context: Context, source: Uri): Boolean {
+            if (source.scheme != "content" || !DocumentsContract.isTreeUri(source)) return false
+            val authority = source.authority ?: return false
+            val tree = DocumentsContract.buildTreeDocumentUri(authority, DocumentsContract.getTreeDocumentId(source))
+            return context.contentResolver.persistedUriPermissions.any { it.isReadPermission && it.uri == tree }
+        }
+
+        @Suppress("DEPRECATION")
         private fun detailedThumbnail(data: ByteArray, target: Int): ByteArray? {
             val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeByteArray(data, 0, data.size, options)
@@ -113,7 +186,8 @@ internal class PlaybackArtwork(
             )
             return try {
                 val bytes = ByteArrayOutputStream()
-                if (resized.compress(Bitmap.CompressFormat.PNG, 100, bytes)) bytes.toByteArray() else null
+                val format = if (resized.hasAlpha()) Bitmap.CompressFormat.WEBP else Bitmap.CompressFormat.JPEG
+                if (resized.compress(format, 92, bytes)) bytes.toByteArray() else null
             } finally {
                 if (resized !== decoded) resized.recycle()
                 decoded.recycle()
@@ -125,13 +199,6 @@ internal class PlaybackArtwork(
             source: Uri,
             read: (MediaMetadataRetriever) -> T,
         ): T? {
-            if (source.scheme != "content" || !DocumentsContract.isTreeUri(source)) return null
-            val tree = DocumentsContract.buildTreeDocumentUri(
-                requireNotNull(source.authority), DocumentsContract.getTreeDocumentId(source),
-            )
-            if (context.contentResolver.persistedUriPermissions.none { it.isReadPermission && it.uri == tree }) {
-                return null
-            }
             val retriever = MediaMetadataRetriever()
             return try {
                 retriever.setDataSource(context, source)
@@ -139,14 +206,6 @@ internal class PlaybackArtwork(
             } finally {
                 runCatching { retriever.release() }
             }
-        }
-
-        private fun thumbnail(data: ByteArray, side: Int): Thumbnail? {
-            if (data.size > MAX_THUMBNAIL_SOURCE_BYTES) return null
-            val decoded = decode(data, side) ?: return null
-            val bytes = ByteArrayOutputStream()
-            if (!decoded.compress(Bitmap.CompressFormat.PNG, 100, bytes)) return null
-            return Thumbnail(decoded, bytes.toByteArray())
         }
 
         private fun decode(data: ByteArray, side: Int): Bitmap? {

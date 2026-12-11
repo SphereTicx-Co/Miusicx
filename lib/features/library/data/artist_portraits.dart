@@ -1,0 +1,76 @@
+import 'package:flutter/foundation.dart' show SynchronousFuture;
+import 'package:flutter/services.dart';
+
+class ArtistPortraits {
+  const ArtistPortraits();
+
+  static const _channel = MethodChannel(
+    'com.sphereticx.miusicx/artist_portraits',
+  );
+
+  Future<bool> downloadsEnabled() async =>
+      await _channel.invokeMethod<bool>('enabled') ?? false;
+
+  Future<void> setDownloadsEnabled(bool enabled) =>
+      _channel.invokeMethod<void>('setEnabled', enabled);
+
+  static final _cache = <String, ArtistPortrait>{};
+  static final _pending = <String, Future<ArtistPortrait?>>{};
+  static int _bytes = 0;
+
+  ArtistPortrait? cached(String name) {
+    final key = name.trim().toLowerCase();
+    final image = _cache.remove(key);
+    if (image != null) _cache[key] = image;
+    return image;
+  }
+
+  Future<ArtistPortrait?> portrait(String name) {
+    final existing = cached(name);
+    if (existing != null) return SynchronousFuture(existing);
+    final key = name.trim().toLowerCase();
+    return _pending.putIfAbsent(key, () async {
+      try {
+        final portrait = await _read(name);
+        if (portrait != null) {
+          _cache[key] = portrait;
+          _bytes += portrait.bytes.lengthInBytes;
+          while (_bytes > 4 * 1024 * 1024 || _cache.length > 80) {
+            _bytes -= _cache.remove(_cache.keys.first)!.bytes.lengthInBytes;
+          }
+        }
+        return portrait;
+      } finally {
+        _pending.remove(key);
+      }
+    });
+  }
+
+  Future<ArtistPortrait?> _read(String name) async {
+    final result = await _channel.invokeMapMethod<String, Object?>(
+      'portrait',
+      name,
+    );
+    if (result == null) return null;
+    return ArtistPortrait(
+      bytes: result['bytes']! as Uint8List,
+      credit: result['credit']! as String,
+      license: result['license']! as String,
+      source: result['source']! as String,
+    );
+  }
+}
+
+class ArtistPortrait {
+  const ArtistPortrait({
+    required this.bytes,
+    required this.credit,
+    required this.license,
+    required this.source,
+  });
+
+  final Uint8List bytes;
+  final String credit;
+  final String license;
+  final String source;
+}

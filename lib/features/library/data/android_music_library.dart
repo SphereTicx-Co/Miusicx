@@ -81,11 +81,18 @@ class AndroidMusicLibrary {
   Future<bool> pickFolder() async =>
       await _channel.invokeMethod<bool>('pickFolder') == true;
 
-  Future<Uint8List?> artwork(Uri uri, {bool sharp = false}) async {
+  Future<Uint8List?> artwork(
+    Uri uri, {
+    bool sharp = false,
+    int? modified,
+    int? size,
+  }) async {
     try {
       return await _channel.invokeMethod<Uint8List>('artwork', {
         'uri': uri.toString(),
         if (sharp) 'sharp': true,
+        'modified': ?modified,
+        'size': ?size,
       });
     } on Exception {
       return null;

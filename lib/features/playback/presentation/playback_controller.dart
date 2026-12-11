@@ -17,6 +17,7 @@ class PlaybackController extends ChangeNotifier {
   String? _commandError;
   Uint8List? _artwork;
   String? _requestedArtwork;
+  Future<PlaybackArtwork?>? _fullArtwork;
   final _controls = ValueNotifier<Object?>(null);
 
   Listenable get controls => _controls;
@@ -30,6 +31,9 @@ class PlaybackController extends ChangeNotifier {
       state.status,
       state.awaitingFocus,
       state.canNext,
+      state.count,
+      state.canPrevious,
+      state.repeat,
       state.shuffled,
       state.activityRevision,
       artwork,
@@ -70,6 +74,7 @@ class PlaybackController extends ChangeNotifier {
       if (state.trackUri != _state.trackUri) {
         _artwork = null;
         _requestedArtwork = null;
+        _fullArtwork = null;
       }
       _state = state;
       _commandError = null;
@@ -94,11 +99,40 @@ class PlaybackController extends ChangeNotifier {
   Future<void> toggle() =>
       _run(state.canPause ? _engine.pause : _engine.resume);
   Future<void> stop() => _run(_engine.stop);
+  Future<void> playQueued(int slot, int queueRevision) =>
+      _run(() => _engine.playQueued(slot, queueRevision));
+  Future<void> clearQueue() => _run(_engine.clearQueue);
   Future<void> previous() => _run(_engine.previous);
   Future<void> next() => _run(_engine.next);
-  Future<List<PlaybackQueueItem>> readQueue() => _engine.readQueue();
-  Future<PlaybackArtwork?> originalArtwork(String uri) =>
-      _engine.originalArtwork(uri);
+  Future<PlaybackQueue> readQueue() => _engine.readQueue();
+  Future<PlaybackArtwork?> originalArtwork(String uri) {
+    if (_state.trackUri != uri || !_state.originalArtworkAvailable) {
+      return SynchronousFuture(null);
+    }
+    return _fullArtwork ??= _readOriginalArtwork(uri);
+  }
+
+  Future<PlaybackArtwork?> _readOriginalArtwork(String uri) {
+    late final Future<PlaybackArtwork?> request;
+    void discard() {
+      if (identical(_fullArtwork, request)) _fullArtwork = null;
+    }
+
+    request = _engine
+        .originalArtwork(uri)
+        .then(
+          (artwork) {
+            if (artwork == null) discard();
+            return artwork;
+          },
+          onError: (Object error, StackTrace stack) {
+            discard();
+            Error.throwWithStackTrace(error, stack);
+          },
+        );
+    return request;
+  }
+
   Future<void> toggleFavorite() async {
     if (state.trackUri case final uri?) {
       await _run(() => _engine.favorite(uri, !state.favorite));
@@ -106,14 +140,8 @@ class PlaybackController extends ChangeNotifier {
   }
 
   Future<void> seek(Duration position) => _run(() => _engine.seek(position));
-  Future<void> toggleShuffle() => _run(() => _engine.shuffle(!state.shuffled));
-  Future<void> cycleRepeat() => _run(
-    () => _engine.repeat(switch (state.repeat) {
-      PlaybackRepeat.off => PlaybackRepeat.all,
-      PlaybackRepeat.all => PlaybackRepeat.one,
-      PlaybackRepeat.one => PlaybackRepeat.off,
-    }),
-  );
+  Future<void> toggleShuffle() => _run(_engine.toggleShuffle);
+  Future<void> cycleRepeat() => _run(_engine.cycleRepeat);
 
   Future<void> _loadArtwork(String uri) async {
     try {
@@ -149,6 +177,7 @@ class PlaybackController extends ChangeNotifier {
   @override
   void dispose() {
     _closed = true;
+    _fullArtwork = null;
     _controls.dispose();
     libraryArtwork.clear();
     unawaited(_subscription?.cancel());
