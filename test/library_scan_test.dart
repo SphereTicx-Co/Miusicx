@@ -5,6 +5,8 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:miusicx/app/miusicx_app.dart';
 import 'package:miusicx/features/library/data/android_music_library.dart';
+import 'package:miusicx/features/library/data/artist_portraits.dart';
+import 'package:miusicx/features/library/data/library_artwork.dart';
 import 'package:miusicx/features/library/domain/library_activity.dart';
 import 'package:miusicx/features/library/domain/library_catalog.dart';
 import 'package:miusicx/features/library/domain/library_scan.dart';
@@ -31,6 +33,79 @@ void _mock(Future<Object?> Function(MethodCall) handler) {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test(
+    'portadas de artista por álbum, deduplicación e invalidación selectiva',
+    () async {
+      var reads = 0;
+      _mock((call) async {
+        reads++;
+        final uri = Uri.parse(call.arguments['uri'] as String);
+        return Uint8List.fromList([int.parse(uri.pathSegments.last)]);
+      });
+      final art = LibraryArtwork();
+      List<LocalTrack> tracks(int revision) => [
+        for (var i = 0; i < 5; i++)
+          LocalTrack(
+            id: '$i',
+            uri: Uri.parse('content://test/$i'),
+            title: null,
+            artist: 'B',
+            album: 'Disco ${i == 0 ? 1 : i}',
+            duration: null,
+            modified: i == 3 ? revision : 1,
+            size: 20,
+          ),
+      ];
+      final songs = tracks(1);
+      art.updateTracks(songs);
+      expect(await art.artist('B', songs.take(4).toList()), hasLength(1));
+      final results = await Future.wait([
+        art.artist('B', songs),
+        art.artist('B', songs),
+      ]);
+      expect(results.first.map((b) => b.first), [0, 2, 3, 4]);
+      expect(reads, 4);
+      final changed = tracks(2);
+      art.updateTracks(changed);
+      expect(await art.artist('B', changed), hasLength(4));
+      expect(reads, 5);
+      expect(await art.playlist(1, changed), hasLength(4));
+      expect(await art.playlist(1, changed), hasLength(4));
+      expect(reads, 6);
+    },
+  );
+
+  test(
+    'retratos comparte solicitudes y descarta artistas que ya no se ven',
+    () async {
+      const channel = MethodChannel('com.sphereticx.miusicx/artist_portraits');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final first = Completer<void>();
+      final requests = <Object?>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        requests.add(call.arguments);
+        await first.future;
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      const service = ArtistPortraits();
+      var visible = true;
+      final jobs = [
+        service.portrait('Uno', visible: () => true),
+        service.portrait('UNO', visible: () => true),
+        service.portrait('Dos', visible: () => visible),
+        service.portrait('Tres', visible: () => true),
+      ];
+      await Future<void>.delayed(Duration.zero);
+      expect(requests, ['Uno']);
+      visible = false;
+      first.complete();
+      await Future.wait(jobs);
+      expect(requests, ['Uno', 'Tres']);
+    },
+  );
 
   test('el catálogo reutiliza agrupaciones y actualiza las colecciones tras una escucha', () {
     final songs = List.generate(
@@ -86,11 +161,24 @@ void main() {
 
       await tester.tap(find.byTooltip('Buscar música'));
       await tester.pumpAndSettle();
-      expect(
-        find.text('Escribe un título, artista, álbum o lista'),
-        findsOneWidget,
-      );
+      expect(find.text('Canción de prueba'), findsOneWidget);
+      expect(find.text('Álbum de prueba'), findsOneWidget);
+      await tester.tap(find.byTooltip('Opciones de Canción de prueba'));
+      await tester.pumpAndSettle();
+      expect(find.text('Reproducir desde aquí'), findsOneWidget);
+      await tester.tap(find.text('Información'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Cerrar'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Álbumes').first);
+      await tester.pumpAndSettle();
+      expect(find.text('Canción de prueba'), findsNothing);
+      expect(find.text('Álbum de prueba'), findsOneWidget);
+      await tester.tap(find.text('Todas').first);
+      await tester.pumpAndSettle();
       await tester.enterText(find.byType(EditableText), 'cancion prueba');
+      await tester.pump(const Duration(milliseconds: 180));
+      expect(find.text('Álbum de prueba'), findsNothing);
       await tester.pumpAndSettle();
       expect(find.text('Canción de prueba'), findsOneWidget);
     },
@@ -150,9 +238,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Inicio amplía el índice sin ocultarlo al mostrar recientes', (
-    tester,
-  ) async {
+  testWidgets('Inicio mantiene el índice fijo con recientes', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(360, 542);
     addTearDown(tester.view.resetDevicePixelRatio);
@@ -186,14 +272,15 @@ void main() {
     final z = find.text('Z');
     expect(a.hitTestable(), findsOneWidget);
     expect(z.hitTestable(), findsOneWidget);
-    final initial = tester.getCenter(z).dy - tester.getCenter(a).dy;
+    final initial = tester.getCenter(z);
+    final start = tester.getCenter(a);
 
     await tester.dragFrom(const Offset(170, 365), const Offset(0, -310));
     await tester.pumpAndSettle();
     expect(a.hitTestable(), findsOneWidget);
     expect(z.hitTestable(), findsOneWidget);
-    final expanded = tester.getCenter(z).dy - tester.getCenter(a).dy;
-    expect(expanded, greaterThan(initial));
+    expect(tester.getCenter(z), initial);
+    expect(tester.getCenter(a), start);
   });
 
   test(

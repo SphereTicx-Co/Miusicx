@@ -327,7 +327,10 @@ class _PlayerHeader extends StatelessWidget {
           itemBuilder: (_) => const [
             PopupMenuItem(
               value: true,
-              child: Text('Información de la canción'),
+              child: InfernoMenuLabel(
+                LucideIcons.info,
+                'Información de la canción',
+              ),
             ),
           ],
           onSelected: (_) => showDialog<void>(

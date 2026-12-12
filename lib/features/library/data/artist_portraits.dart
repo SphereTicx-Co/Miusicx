@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart' show SynchronousFuture;
 import 'package:flutter/services.dart';
 
@@ -25,12 +27,26 @@ class ArtistPortraits {
     return image;
   }
 
-  Future<ArtistPortrait?> portrait(String name) {
+  // Keep only one native lookup in flight. Recheck visibility when a slot
+  // opens so a fast scroll cannot leave a backlog of obsolete downloads.
+  static Future<void> _tail = Future.value();
+  static final _waiting = <String, List<bool Function()>>{};
+
+  Future<ArtistPortrait?> portrait(
+    String name, {
+    required bool Function() visible,
+  }) {
     final existing = cached(name);
     if (existing != null) return SynchronousFuture(existing);
     final key = name.trim().toLowerCase();
+    (_waiting[key] ??= []).add(visible);
     return _pending.putIfAbsent(key, () async {
+      final previous = _tail;
+      final done = Completer<void>();
+      _tail = done.future;
       try {
+        await previous;
+        if (!_waiting[key]!.any((check) => check())) return null;
         final portrait = await _read(name);
         if (portrait != null) {
           _cache[key] = portrait;
@@ -41,7 +57,9 @@ class ArtistPortraits {
         }
         return portrait;
       } finally {
+        _waiting.remove(key);
         _pending.remove(key);
+        done.complete();
       }
     });
   }

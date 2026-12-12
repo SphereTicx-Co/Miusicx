@@ -306,3 +306,27 @@ class _Destination extends StatelessWidget {
     );
   }
 }
+
+class InfernoMenuLabel extends StatelessWidget {
+  const InfernoMenuLabel(this.icon, this.label, {super.key});
+  final IconData icon;
+  final String label;
+  @override
+  Widget build(BuildContext context) => Row(
+    mainAxisSize: MainAxisSize.min,
+    spacing: 12,
+    children: [
+      Icon(icon, size: 18),
+      Flexible(
+        child: Text(
+          label,
+          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+            fontSize: 14,
+            fontWeight: FontWeight.w500,
+            color: DefaultTextStyle.of(context).style.color,
+          ),
+        ),
+      ),
+    ],
+  );
+}

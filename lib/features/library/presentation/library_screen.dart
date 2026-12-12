@@ -64,7 +64,6 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   final _homeScroll = ScrollController();
-  final _songsStart = ValueNotifier<double?>(null);
   String? _pendingLetter;
   double? _layoutSongsStart;
 
@@ -95,12 +94,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   Widget _markSongsStart(BuildContext context, SliverConstraints constraints) {
-    final start = _layoutSongsStart = constraints.precedingScrollExtent;
-    if (_songsStart.value != start) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _songsStart.value = start;
-      });
-    }
+    _layoutSongsStart = constraints.precedingScrollExtent;
     return const SliverToBoxAdapter();
   }
 
@@ -198,7 +192,6 @@ class _LibraryScreenState extends State<LibraryScreen> {
   @override
   void dispose() {
     _homeScroll.dispose();
-    _songsStart.dispose();
     _playback.controls.removeListener(_onActivityChanged);
     _playback.dispose();
     _playlists.dispose();
@@ -464,48 +457,6 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         artwork: _artwork.track(track.uri),
                         onPlay: play,
                         compact: true,
-                        menu: PopupMenuButton<bool>(
-                          tooltip: 'Opciones de ${track.title ?? 'canción'}',
-                          icon: const Icon(
-                            LucideIcons.ellipsisVertical,
-                            size: 17,
-                          ),
-                          onSelected: (playNow) {
-                            if (playNow) {
-                              play();
-                            } else {
-                              showDialog<void>(
-                                context: context,
-                                builder: (context) => AlertDialog(
-                                  title: Text(track.title ?? 'Sin título'),
-                                  content: Text(
-                                    [
-                                      track.artist,
-                                      track.album,
-                                      track.year?.toString(),
-                                    ].nonNulls.join(' · '),
-                                  ),
-                                  actions: [
-                                    TextButton(
-                                      onPressed: () => Navigator.pop(context),
-                                      child: const Text('Cerrar'),
-                                    ),
-                                  ],
-                                ),
-                              );
-                            }
-                          },
-                          itemBuilder: (context) => const [
-                            PopupMenuItem(
-                              value: true,
-                              child: Text('Reproducir desde aquí'),
-                            ),
-                            PopupMenuItem(
-                              value: false,
-                              child: Text('Información'),
-                            ),
-                          ],
-                        ),
                       );
                     },
                   ),
@@ -515,37 +466,17 @@ class _LibraryScreenState extends State<LibraryScreen> {
           ),
           if (letters.isNotEmpty)
             SizedBox(
-              width: 30,
-              child: LayoutBuilder(
-                builder: (context, constraints) => ListenableBuilder(
-                  listenable: Listenable.merge([_homeScroll, _songsStart]),
-                  builder: (context, _) {
-                    final offset = _homeScroll.hasClients
-                        ? _homeScroll.offset
-                        : 0.0;
-                    final height = constraints.maxHeight;
-                    final listTop = (_songsStart.value ?? height) - offset;
-                    final preferred = min(height, letters.length * 18.0);
-                    final usable = max(
-                      height - max(0.0, listTop),
-                      min(preferred, letters.length * 8.5),
-                    );
-                    final length = min(preferred, usable);
-                    if (length <= 0) return const SizedBox.shrink();
-                    final top = listTop.clamp(0.0, height - length);
-                    return Padding(
-                      padding: EdgeInsets.only(top: top),
-                      child: Align(
-                        alignment: Alignment.topCenter,
-                        child: _SongAlphabet(
-                          letters: letters,
-                          extent: length / letters.length,
-                          onLetter: (letter) =>
-                              _jumpToLetter(letter, rowHeight),
-                        ),
-                      ),
-                    );
-                  },
+              width: 36,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: LayoutBuilder(
+                  builder: (context, constraints) => Center(
+                    child: _SongAlphabet(
+                      letters: letters,
+                      extent: min(22.0, constraints.maxHeight / letters.length),
+                      onLetter: (letter) => _jumpToLetter(letter, rowHeight),
+                    ),
+                  ),
                 ),
               ),
             ),
@@ -611,7 +542,7 @@ class _SongAlphabetState extends State<_SongAlphabet> {
     onPointerUp: _end,
     onPointerCancel: _end,
     child: SizedBox(
-      width: 30,
+      width: 36,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -629,6 +560,9 @@ class _SongAlphabetState extends State<_SongAlphabet> {
                     child: Text(
                       letter,
                       style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                        fontSize: 12,
+                        height: 1,
+                        fontWeight: FontWeight.w600,
                         color: _active == letter
                             ? Inferno.orange
                             : Inferno.muted,

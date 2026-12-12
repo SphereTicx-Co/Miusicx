@@ -71,6 +71,12 @@ final miusicxDarkTheme = ThemeData(
     onSurfaceVariant: Inferno.muted,
     outline: Inferno.border,
   ),
+  popupMenuTheme: const PopupMenuThemeData(
+    color: Inferno.surface,
+    shape: RoundedRectangleBorder(
+      borderRadius: BorderRadius.all(Radius.circular(Inferno.radius)),
+    ),
+  ),
   appBarTheme: const AppBarTheme(
     backgroundColor: Inferno.background,
     foregroundColor: Inferno.ink,

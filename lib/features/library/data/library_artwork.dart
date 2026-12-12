@@ -3,11 +3,14 @@ import 'dart:collection';
 
 import 'package:flutter/foundation.dart';
 
+import '../../albums/domain/music_album.dart';
 import '../domain/local_track.dart';
 import 'android_music_library.dart';
 
 typedef _Stamp = ({int? modified, int? size, int revision});
 typedef _CoverKey = ({Uri uri, _Stamp stamp, bool sharp});
+
+typedef _TileSource = ({Uri uri, _Stamp stamp, AlbumKey? album});
 
 class LibraryArtwork {
   static const _byteLimit = 12 * 1024 * 1024;
@@ -28,10 +31,10 @@ class LibraryArtwork {
       Queue<({Future<void> Function() run, void Function() cancel})>();
   final _collages =
       <
-        int,
-        ({List<_CoverKey> tracks, Future<List<Uint8List>> images, int bytes})
+        Object,
+        ({List<_TileSource> tracks, Future<List<Uint8List>> images, int bytes})
       >{};
-  final _pendingCollages = <List<_CoverKey>>{};
+  final _pendingCollages = <List<_TileSource>>{};
   Map<Uri, _Stamp> _stamps = {};
   int _revision = 0;
   int _generation = 0;
@@ -180,10 +183,27 @@ class LibraryArtwork {
     return null;
   }
 
-  Future<List<Uint8List>> playlist(int id, Iterable<LocalTrack> tracks) {
+  Future<List<Uint8List>> playlist(int id, Iterable<LocalTrack> tracks) =>
+      _tiles(id, tracks, artist: false);
+
+  Future<List<Uint8List>> artist(String name, List<LocalTrack> tracks) =>
+      _tiles(name, tracks, artist: true);
+
+  Future<List<Uint8List>> _tiles(
+    Object id,
+    Iterable<LocalTrack> tracks, {
+    required bool artist,
+  }) async {
+    final generation = _generation;
+    await Future<void>.value();
+    if (generation != _generation) return const [];
     final sources = [
       for (final track in tracks)
-        (uri: track.uri, stamp: _stamp(track.uri), sharp: false),
+        (
+          uri: track.uri,
+          stamp: _stamp(track.uri),
+          album: artist ? MusicAlbum.keyFor(track) : null,
+        ),
     ];
     final cached = _collages.remove(id);
     if (cached != null && listEquals(cached.tracks, sources)) {
@@ -191,7 +211,8 @@ class LibraryArtwork {
       return cached.images;
     }
     _pendingCollages.add(sources);
-    final images = _playlistCovers(id, sources)
+    // A cached thumbnail may resolve synchronously. Register the job first.
+    final images = Future.microtask(() => _loadTiles(id, sources, artist))
         .then((covers) {
           if (identical(_collages[id]?.tracks, sources)) {
             _collages[id] = (
@@ -219,21 +240,35 @@ class LibraryArtwork {
     }
   }
 
-  Future<List<Uint8List>> _playlistCovers(
-    int id,
-    List<_CoverKey> sources,
+  Future<List<Uint8List>> _loadTiles(
+    Object id,
+    List<_TileSource> sources,
+    bool artist,
   ) async {
     final images = <Uint8List>[];
+    final selected = <AlbumKey>{};
+    final single =
+        artist &&
+        sources.map((source) => source.album).nonNulls.toSet().length < 4;
     for (final source in sources) {
-      final image = await _request(source.uri, sharp: false, visible: false);
+      final album = source.album;
+      if (artist && (album == null || selected.contains(album))) continue;
+      if (source.stamp != _stamp(source.uri)) return const [];
+      final image = await _request(
+        source.uri,
+        sharp: false,
+        visible: images.isEmpty,
+      );
       if (!identical(_collages[id]?.tracks, sources)) return const [];
       if (image == null ||
           images.any((previous) => listEquals(previous, image))) {
         continue;
       }
+      if (album != null) selected.add(album);
       images.add(image);
-      if (images.length == 4) break;
+      if (single || images.length == 4) break;
     }
+    if (artist && images.length < 4) return images.take(1).toList();
     return images;
   }
 

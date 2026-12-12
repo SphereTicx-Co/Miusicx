@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:lucide_flutter/lucide_flutter.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -7,11 +5,11 @@ import '../../../app/theme/app_theme.dart';
 import '../../../app/theme/inferno_widgets.dart';
 import '../../albums/domain/music_album.dart';
 import '../../playback/presentation/playback_controller.dart';
-import '../../playback/presentation/playback_cover.dart';
 import '../data/artist_portraits.dart';
 import '../domain/library_activity.dart';
 import '../domain/library_catalog.dart';
 import '../domain/local_track.dart';
+import 'artist_cover.dart';
 import 'collection_widgets.dart';
 import 'library_search.dart' show normalizeLibraryText;
 
@@ -231,13 +229,13 @@ class _ArtistsScreenState extends State<ArtistsScreen> {
                                   final artist = artists[index];
                                   return ListTile(
                                     contentPadding: EdgeInsets.zero,
-                                    leading: _ArtistPortraitCover(
+                                    leading: ArtistCover(
                                       key: ValueKey((
                                         artist.name,
                                         _portraitRevision,
                                       )),
-                                      name: artist.name,
-                                      portraits: _portraits,
+                                      artist: artist,
+                                      artwork: widget.playback.libraryArtwork,
                                     ),
                                     title: Text(
                                       artist.name,
@@ -292,98 +290,6 @@ class _ArtistsScreenState extends State<ArtistsScreen> {
       );
     },
   );
-}
-
-class _ArtistPortraitCover extends StatefulWidget {
-  const _ArtistPortraitCover({
-    super.key,
-    required this.name,
-    required this.portraits,
-  });
-
-  final String name;
-  final ArtistPortraits portraits;
-
-  @override
-  State<_ArtistPortraitCover> createState() => _ArtistPortraitCoverState();
-}
-
-class _ArtistPortraitCoverState extends State<_ArtistPortraitCover> {
-  Timer? _dwell;
-  ArtistPortrait? _portrait;
-  late String _name;
-
-  @override
-  void initState() {
-    super.initState();
-    _request();
-  }
-
-  @override
-  void didUpdateWidget(_ArtistPortraitCover oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.name != oldWidget.name) _request();
-  }
-
-  void _request() {
-    _dwell?.cancel();
-    final name = _name = widget.name;
-    _portrait = widget.portraits.cached(name);
-    if (_portrait != null) return;
-    _dwell = Timer(const Duration(milliseconds: 350), () async {
-      try {
-        final portrait = await widget.portraits.portrait(name);
-        if (mounted && _name == name && portrait != null) {
-          setState(() => _portrait = portrait);
-        }
-      } on Exception {
-        // Keep the default artwork if the Android channel is unavailable.
-      }
-    });
-  }
-
-  @override
-  void dispose() {
-    _dwell?.cancel();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final portrait = _portrait;
-    if (portrait == null) return const CollectionCover(size: 46, radius: 23);
-    return IconButton(
-      tooltip: 'Créditos de la imagen de ${widget.name}',
-      onPressed: () => showDialog<void>(
-        context: context,
-        builder: (context) => AlertDialog(
-          title: Text(widget.name),
-          content: SingleChildScrollView(
-            child: SelectableText(
-              [
-                if (portrait.credit.isNotEmpty) portrait.credit,
-                '${portrait.license} · Miniatura recortada',
-                portrait.source,
-              ].join('\n\n'),
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(),
-              child: const Text('Cerrar'),
-            ),
-          ],
-        ),
-      ),
-      padding: EdgeInsets.zero,
-      icon: PlaybackCover(
-        bytes: portrait.bytes,
-        size: 46,
-        radius: 23,
-        decodeToSize: true,
-      ),
-    );
-  }
 }
 
 class ArtistDetail extends StatefulWidget {
@@ -446,10 +352,10 @@ class _ArtistDetailState extends State<ArtistDetail> {
                         albumCount(_albums.length),
                         ?_duration,
                       ].join(' · '),
-                      cover: CollectionCover(
-                        artwork: artwork.album(('artist', artist.name), tracks),
+                      cover: ArtistCover(
+                        artist: artist,
+                        artwork: artwork,
                         size: 138,
-                        radius: 69,
                       ),
                       actions: CollectionPlayButtons(
                         tracks: tracks,

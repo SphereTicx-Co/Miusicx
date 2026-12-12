@@ -218,12 +218,18 @@ class _PlaylistMenu extends StatelessWidget {
         PopupMenuItem(
           value: _ListAction.addTracks,
           enabled: enabled,
-          child: const Text('Añadir canciones'),
+          child: const InfernoMenuLabel(
+            LucideIcons.listPlus,
+            'Añadir canciones',
+          ),
         ),
-      const PopupMenuItem(value: _ListAction.rename, child: Text('Renombrar')),
+      const PopupMenuItem(
+        value: _ListAction.rename,
+        child: InfernoMenuLabel(LucideIcons.pencil, 'Renombrar'),
+      ),
       const PopupMenuItem(
         value: _ListAction.delete,
-        child: Text('Eliminar lista'),
+        child: InfernoMenuLabel(LucideIcons.trash2, 'Eliminar lista'),
       ),
     ],
   );

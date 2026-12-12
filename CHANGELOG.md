@@ -4,6 +4,24 @@ Historial de versiones públicas de Miusicx. El formato sigue [Keep a Changelog]
 
 ## [Unreleased]
 
+## [0.3.5] - 2026-12-12
+
+### Added
+
+- Menús contextuales compartidos con iconos Lucide y superficie Inferno en canciones, listas y reproductor.
+- Navegación alfabética A–Z fija en Inicio, visible desde el primer momento, con pulsación y arrastre.
+- Portada única de artista en búsqueda, artistas y detalle: retrato cuando existe, con créditos consultables, y collage de carátulas de la colección como alternativa. Se usa una sola portada cuando el artista tiene menos de cuatro álbumes.
+
+### Changed
+
+- La búsqueda admite filtros por tipo sin escribir una consulta y agrupa canciones, álbumes, artistas, listas y el resto de canciones. La escritura espera 160 ms antes de filtrar.
+- El índice alfabético ya no depende del desplazamiento: mantiene su posición y su tamaño con la lista de canciones.
+
+### Performance
+
+- Las consultas de retratos se serializan de una en una y descartan la descarga si el artista dejó de estar visible al liberarse el turno.
+- El collage reutiliza sus carátulas en una caché en memoria acotada mientras la lista de pistas no cambia, y comparte la caché de carátulas existente.
+
 ## [0.3.0] - 2026-12-10
 
 ### Added
@@ -60,6 +78,7 @@ Historial de versiones públicas de Miusicx. El formato sigue [Keep a Changelog]
 
 - El primer escaneo de bibliotecas grandes puede tardar.
 
+[0.3.5]: https://github.com/SphereTicx-Co/Miusicx/releases/tag/v0.3.5
 [0.3.0]: https://github.com/SphereTicx-Co/Miusicx/releases/tag/v0.3.0
 [0.2.0]: https://github.com/SphereTicx-Co/Miusicx/releases/tag/v0.2.0
 [0.1.0]: https://github.com/SphereTicx-Co/Miusicx/releases/tag/v0.1.0
