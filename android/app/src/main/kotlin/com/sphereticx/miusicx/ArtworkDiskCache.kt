@@ -6,7 +6,6 @@ import android.util.AtomicFile
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.File
-import java.security.MessageDigest
 
 internal data class ArtworkStamp(val modified: Long, val size: Long) {
     val reliable get() = modified > 0 && size >= 0
@@ -16,32 +15,13 @@ internal data class CachedArtwork(val bytes: ByteArray?, val year: Int?, val pal
 
 internal class ArtworkDiskCache private constructor(context: Context) {
     private val directory = File(context.filesDir, "covers_v1")
-    private val entries = linkedMapOf<File, Long>()
-    private var totalBytes = 0L
+    private val resources = ResourceCache.of(context)
 
-    init {
-        directory.listFiles().orEmpty().filter { it.name.matches(entryName) }
-            .sortedBy { it.lastModified() }.forEach {
-                val size = it.length()
-                entries[it] = size
-                totalBytes += size
-            }
-        trim()
-    }
-
-    fun key(uri: Uri, stamp: ArtworkStamp): String {
-        val input = "$uri\n${stamp.modified}\n${stamp.size}"
-        val hash = MessageDigest.getInstance("SHA-256").digest(input.toByteArray())
-        return buildString(hash.size * 2) {
-            for (byte in hash) {
-                append(hex[(byte.toInt() ushr 4) and 15])
-                append(hex[byte.toInt() and 15])
-            }
-        }
-    }
+    fun key(uri: Uri, stamp: ArtworkStamp): String =
+        ResourceCache.digest("$uri\n${stamp.modified}\n${stamp.size}")
 
     @Synchronized
-    fun read(key: String, side: Int): CachedArtwork? {
+    fun read(key: String, side: Int): CachedArtwork? = synchronized(resources) {
         val file = File(directory, "$key-$side")
         if (!file.exists() && !File(directory, "${file.name}.bak").exists()) return null
         val result = runCatching {
@@ -58,19 +38,15 @@ internal class ArtworkDiskCache private constructor(context: Context) {
             }
         }.getOrNull()
         if (result == null) {
-            AtomicFile(file).delete()
-            totalBytes -= entries.remove(file) ?: 0L
+            resources.discard(file)
         } else {
-            // Keep frequent hits cheap while preserving approximate recency across restarts.
-            val now = System.currentTimeMillis()
-            if (now - file.lastModified() > TOUCH_INTERVAL_MS) file.setLastModified(now)
-            entries.remove(file)?.let { entries[file] = it }
+            resources.touch(file)
         }
         return result
     }
 
     @Synchronized
-    fun write(key: String, side: Int, image: CachedArtwork) {
+    fun write(key: String, side: Int, image: CachedArtwork) = synchronized(resources) {
         val bytes = image.bytes
         if (bytes != null && bytes.size > MAX_IMAGE_BYTES) return
         val file = File(directory, "$key-$side")
@@ -90,33 +66,13 @@ internal class ArtworkDiskCache private constructor(context: Context) {
                 target.failWrite(output)
                 throw error
             }
-            totalBytes -= entries.remove(file) ?: 0L
-            val size = file.length()
-            entries[file] = size
-            totalBytes += size
-            trim()
+            resources.written(file)
         }
-    }
-
-    private fun trim() {
-        if (entries.size <= MAX_ENTRIES && totalBytes <= MAX_BYTES) return
-        val oldest = entries.entries.iterator()
-        while ((entries.size > MAX_ENTRIES || totalBytes > MAX_BYTES) && oldest.hasNext()) {
-            val (file, size) = oldest.next()
-            if (file.delete() || !file.exists()) {
-                totalBytes -= size
-                oldest.remove()
-            }
-        }
+        Unit
     }
 
     companion object {
-        private const val MAX_ENTRIES = 2000
-        private const val MAX_BYTES = 96L * 1024 * 1024
         private const val MAX_IMAGE_BYTES = 2 * 1024 * 1024
-        private const val TOUCH_INTERVAL_MS = 6 * 60 * 60 * 1000L
-        private const val hex = "0123456789abcdef"
-        private val entryName = Regex("[0-9a-f]{64}-[0-9]+")
         private var instance: ArtworkDiskCache? = null
 
         @Synchronized

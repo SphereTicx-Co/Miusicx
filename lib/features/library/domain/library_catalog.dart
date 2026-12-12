@@ -1,4 +1,5 @@
 import 'library_activity.dart';
+import '../../albums/domain/music_album.dart';
 import 'local_track.dart';
 
 typedef LibraryArtist = ({String name, List<LocalTrack> songs});
@@ -7,6 +8,7 @@ class LibraryCatalog {
   LibraryCatalog(this.tracks);
 
   final List<LocalTrack> tracks;
+  late final genres = groupGenres(tracks);
   late final artists = _groupArtists();
   LibraryCollections? _collections;
 
@@ -48,4 +50,80 @@ class LibraryCollections {
     for (final track in _tracks)
       if (activity.favorites.contains(track.id)) track,
   ];
+}
+
+class MusicGenre {
+  MusicGenre(this.name);
+  final String name;
+  final songs = <LocalTrack>[];
+  late final albums = songs.map(MusicAlbum.keyFor).nonNulls.toSet().length;
+}
+
+Map<String, MusicGenre> groupGenres(List<LocalTrack> tracks) {
+  final groups = <String, MusicGenre>{};
+  final spaces = RegExp(r'\s+');
+  final separators = RegExp(r'[;\x00]+');
+  const missing = {
+    '',
+    'unknown',
+    '<unknown>',
+    'unknown genre',
+    'desconocido',
+    'sin género',
+    'sin genero',
+    'género desconocido',
+    'n/a',
+    'null',
+    '(255)',
+  };
+  for (final song in tracks) {
+    final labels = <String, String>{};
+    for (final raw in (song.genre ?? '').split(separators)) {
+      final label = raw.trim().replaceAll(spaces, ' ');
+      final key = label.toLowerCase();
+      if (!missing.contains(key)) labels[key] = label;
+    }
+    if (labels.isEmpty) labels[''] = 'Sin género';
+    labels.forEach((key, name) {
+      groups.putIfAbsent(key, () => MusicGenre(name)).songs.add(song);
+    });
+  }
+  final keys = groups.keys.toList()..sort();
+  return {for (final key in keys) key: groups[key]!};
+}
+
+class IndexedFolder {
+  IndexedFolder(this.name);
+  final String name;
+  final children = <String, IndexedFolder>{};
+  final songs = <LocalTrack>[];
+  final subtree = <LocalTrack>[];
+  late final ordered = children.entries.toList()
+    ..sort(
+      (a, b) =>
+          a.value.name.toLowerCase().compareTo(b.value.name.toLowerCase()),
+    );
+
+  static IndexedFolder build(
+    Map<String, String> roots,
+    List<LocalTrack> tracks,
+  ) {
+    final root = IndexedFolder('Carpetas');
+    roots.forEach((id, name) => root.children[id] = IndexedFolder(name));
+    for (final track in tracks) {
+      var node = root.children[track.root];
+      if (node == null) continue;
+      root.subtree.add(track);
+      node.subtree.add(track);
+      for (var i = 0; i + 1 < track.path.length; i += 2) {
+        node = node!.children.putIfAbsent(
+          track.path[i],
+          () => IndexedFolder(track.path[i + 1]),
+        );
+        node.subtree.add(track);
+      }
+      node!.songs.add(track);
+    }
+    return root;
+  }
 }

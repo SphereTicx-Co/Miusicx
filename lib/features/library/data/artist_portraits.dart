@@ -19,6 +19,10 @@ class ArtistPortraits {
   static final _cache = <String, ArtistPortrait>{};
   static final _pending = <String, Future<ArtistPortrait?>>{};
   static int _bytes = 0;
+  static void clear() {
+    _cache.clear();
+    _bytes = 0;
+  }
 
   ArtistPortrait? cached(String name) {
     final key = name.trim().toLowerCase();

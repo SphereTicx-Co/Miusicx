@@ -16,7 +16,9 @@ import '../data/library_artwork.dart';
 import '../domain/library_catalog.dart';
 import '../domain/library_scan.dart';
 import '../domain/local_track.dart';
+import '../../playback/presentation/song_tools.dart';
 import 'artist_screens.dart';
+import 'browse_library.dart';
 import 'collection_widgets.dart';
 import 'library_search.dart';
 import 'library_controller.dart';
@@ -42,6 +44,15 @@ class _LibraryScreenState extends State<LibraryScreen> {
   final _alphabetIndex = <String, int>{};
   List<String> _letters = const [];
   List<MusicAlbum>? _albums;
+
+  void _syncLibrary() {
+    final result = _controller.result;
+    if (result != null && !identical(_coverSource, result)) {
+      _artwork.updateTracks(result.tracks);
+      _coverSource = result;
+      _indexLibrary(result);
+    }
+  }
 
   void _indexLibrary(LibraryScan result) {
     final ordered = [
@@ -137,14 +148,39 @@ class _LibraryScreenState extends State<LibraryScreen> {
     ),
   );
 
+  final _edits = ValueNotifier(0);
+  Widget _live(Widget Function() build) => ValueListenableBuilder(
+    valueListenable: _edits,
+    builder: (_, revision, _) =>
+        KeyedSubtree(key: ValueKey(revision), child: build()),
+  );
+
+  void _browse(bool folders) => _push(
+    ValueListenableBuilder(
+      valueListenable: _edits,
+      builder: (_, revision, child) => BrowseLibrary(
+        folders: folders,
+        catalog: _catalog,
+        roots: _controller.result?.folders ?? const [],
+        playback: _playback,
+        playlists: _playlists,
+        dock: _detailDock(InfernoDestination.library),
+      ),
+    ),
+  );
+
   void _openArtist(LibraryArtist artist) => _push(
-    ArtistDetail(
-      artist: artist,
-      activity: _controller.activity,
-      playback: _playback,
-      dock: _detailDock(InfernoDestination.library),
-      onSearch: _search,
-      onAlbum: _openAlbum,
+    _live(
+      () => ArtistDetail(
+        artist:
+            _catalog.artists.where((a) => a.name == artist.name).firstOrNull ??
+            (name: artist.name, songs: const <LocalTrack>[]),
+        activity: _controller.activity,
+        playback: _playback,
+        dock: _detailDock(InfernoDestination.library),
+        onSearch: _search,
+        onAlbum: _openAlbum,
+      ),
     ),
   );
 
@@ -157,24 +193,26 @@ class _LibraryScreenState extends State<LibraryScreen> {
     if (_controller.busy || _controller.result == null) return;
     _playlists.load();
     _push(
-      LibrarySearch(
-        catalog: _catalog,
-        albums: _albums ??= MusicAlbum.group(_songs),
-        playlists: _playlists,
-        playback: _playback,
-        dock: _detailDock(_destination),
-        onSettings: _openSettingsFromDetail,
-        onAlbum: _openAlbum,
-        onArtist: _openArtist,
-        onPlaylist: (list) => _push(
-          PlaylistDetail(
-            id: list.id,
-            playlists: _playlists,
-            library: _controller,
-            artwork: _artwork,
-            playback: _playback,
-            dock: _detailDock(InfernoDestination.playlists),
-            onSearch: _search,
+      _live(
+        () => LibrarySearch(
+          catalog: _catalog,
+          albums: _albums ??= MusicAlbum.group(_songs),
+          playlists: _playlists,
+          playback: _playback,
+          dock: _detailDock(_destination),
+          onSettings: _openSettingsFromDetail,
+          onAlbum: _openAlbum,
+          onArtist: _openArtist,
+          onPlaylist: (list) => _push(
+            PlaylistDetail(
+              id: list.id,
+              playlists: _playlists,
+              library: _controller,
+              artwork: _artwork,
+              playback: _playback,
+              dock: _detailDock(InfernoDestination.playlists),
+              onSearch: _search,
+            ),
           ),
         ),
       ),
@@ -184,6 +222,51 @@ class _LibraryScreenState extends State<LibraryScreen> {
   @override
   void initState() {
     super.initState();
+    _controller.addListener(_syncLibrary);
+    _playback.albumTargets = (uri) {
+      final song = _songs.where((t) => t.uri.toString() == uri).firstOrNull;
+      final key = song == null ? null : MusicAlbum.keyFor(song);
+      return {
+        if (key != null)
+          for (final t in _songs)
+            if (MusicAlbum.keyFor(t) == key) t.uri.toString(): t.title ?? '',
+      };
+    };
+    _playback.songAction = (uri, action) async {
+      final song = _songs.where((t) => t.uri.toString() == uri).firstOrNull;
+      if (song == null) throw StateError('Canción fuera de la biblioteca');
+      if (action == 'refresh') {
+        await _controller.scan();
+        if (!mounted) return;
+        final result = _controller.result;
+        if (result == null) {
+          throw StateError('Guardado. No se pudo actualizar la biblioteca.');
+        }
+        _syncLibrary();
+        _edits.value++;
+        return;
+      }
+      if (action == 'append') {
+        await _playback.append([song]);
+        return;
+      }
+      if (action == 'list') {
+        if (!_playlists.loaded) await _playlists.load();
+        if (mounted) await choosePlaylist(context, _playlists, [song.id]);
+        return;
+      }
+      if (action == 'album') {
+        final key = MusicAlbum.keyFor(song);
+        final album = key == null ? null : MusicAlbum.find(key, _songs);
+        if (album == null) throw StateError('Sin álbum local');
+        _openAlbum(album);
+      } else {
+        final artist = _catalog.artists.firstWhere(
+          (a) => a.songs.contains(song),
+        );
+        _openArtist(artist);
+      }
+    };
     _controller.scan();
     _playback.controls.addListener(_onActivityChanged);
     _playback.connect();
@@ -191,10 +274,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   @override
   void dispose() {
+    _edits.dispose();
     _homeScroll.dispose();
     _playback.controls.removeListener(_onActivityChanged);
     _playback.dispose();
     _playlists.dispose();
+    _controller.removeListener(_syncLibrary);
     _controller.dispose();
     super.dispose();
   }
@@ -204,6 +289,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       MaterialPageRoute(
         builder: (context) {
           return MusicFoldersScreen(
+            onCacheCleared: () => _artwork.clear(preserveTracks: true),
             controller: _controller,
             bottomNavigationBar: SafeArea(
               top: false,
@@ -220,11 +306,6 @@ class _LibraryScreenState extends State<LibraryScreen> {
     listenable: _updates,
     builder: (context, child) {
       final result = _controller.result;
-      if (result != null && !identical(_coverSource, result)) {
-        _artwork.updateTracks(result.tracks);
-        _coverSource = result;
-        _indexLibrary(result);
-      }
       return Scaffold(
         bottomNavigationBar: InfernoDock(
           miniPlayer: MiniPlayer(controller: _playback),
@@ -253,51 +334,61 @@ class _LibraryScreenState extends State<LibraryScreen> {
           ],
         ),
         body: SafeArea(
-          child: switch (_destination) {
-            InfernoDestination.home ||
-            InfernoDestination.albums when _controller.busy => const Center(
-              child: CircularProgressIndicator(
-                semanticsLabel: 'Buscando canciones',
-              ),
-            ),
-            InfernoDestination.home => _buildLibrary(result),
-            InfernoDestination.albums => AlbumsView(
-              library: _controller,
-              albums: result == null
-                  ? const []
-                  : (_albums ??= MusicAlbum.group(result.tracks)),
-              artwork: _artwork,
-              detailDock: _detailDock(InfernoDestination.albums),
-              onSearch: _search,
-              playback: _playback,
-            ),
-            InfernoDestination.playlists => PlaylistsView(
-              playlists: _playlists,
-              library: _controller,
-              artwork: _artwork,
-              detailDock: _detailDock(InfernoDestination.playlists),
-              onSearch: _search,
-              playback: _playback,
-            ),
-            InfernoDestination.library => LibraryOverview(
-              result: result,
-              controller: _controller,
-              playback: _playback,
-              catalog: result == null ? LibraryCatalog(const []) : _catalog,
-              onArtists: () => _push(
-                ArtistsScreen(
-                  catalog: _catalog,
-                  activity: _controller.activity,
-                  playback: _playback,
-                  dock: _detailDock(InfernoDestination.library),
-                  onSearch: _search,
-                  onSettings: _openSettingsFromDetail,
-                  onArtist: _openArtist,
+          child: TweenAnimationBuilder<double>(
+            key: ValueKey(_destination),
+            tween: Tween(begin: 0.0, end: 1.0),
+            duration: Inferno.motion(context),
+            curve: Curves.easeOut,
+            builder: (_, value, child) => Opacity(opacity: value, child: child),
+            child: switch (_destination) {
+              InfernoDestination.home ||
+              InfernoDestination.albums when _controller.busy => const Center(
+                child: CircularProgressIndicator(
+                  semanticsLabel: 'Buscando canciones',
                 ),
               ),
-              onFolders: _controller.busy ? null : _showSettings,
-            ),
-          },
+              InfernoDestination.home => _buildLibrary(result),
+              InfernoDestination.albums => AlbumsView(
+                library: _controller,
+                albums: result == null
+                    ? const []
+                    : (_albums ??= MusicAlbum.group(result.tracks)),
+                artwork: _artwork,
+                detailDock: _detailDock(InfernoDestination.albums),
+                onSearch: _search,
+                playback: _playback,
+              ),
+              InfernoDestination.playlists => PlaylistsView(
+                playlists: _playlists,
+                library: _controller,
+                artwork: _artwork,
+                detailDock: _detailDock(InfernoDestination.playlists),
+                onSearch: _search,
+                playback: _playback,
+              ),
+              InfernoDestination.library => LibraryOverview(
+                result: result,
+                controller: _controller,
+                playback: _playback,
+                catalog: result == null ? LibraryCatalog(const []) : _catalog,
+                onArtists: () => _push(
+                  _live(
+                    () => ArtistsScreen(
+                      catalog: _catalog,
+                      activity: _controller.activity,
+                      playback: _playback,
+                      dock: _detailDock(InfernoDestination.library),
+                      onSearch: _search,
+                      onSettings: _openSettingsFromDetail,
+                      onArtist: _openArtist,
+                    ),
+                  ),
+                ),
+                onFolders: _controller.busy ? null : () => _browse(true),
+                onGenres: () => _browse(false),
+              ),
+            },
+          ),
         ),
       );
     },

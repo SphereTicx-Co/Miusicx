@@ -12,6 +12,15 @@ class PlaybackController extends ChangeNotifier {
   final _engine = const AndroidPlayback();
   final libraryArtwork = LibraryArtwork();
   StreamSubscription<PlaybackState>? _subscription;
+  Map<String, String> Function(String uri)? albumTargets;
+  Future<void> Function(String uri, String action)? songAction;
+  void invalidateSong() {
+    _requestedArtwork = null;
+    _artwork = null;
+    _fullArtwork = null;
+    notifyListeners();
+  }
+
   PlaybackState _state = const PlaybackState();
   bool _closed = false;
   String? _commandError;
@@ -94,6 +103,11 @@ class PlaybackController extends ChangeNotifier {
   }) => _run(() async {
     await _attach();
     if (!_closed) await _engine.playQueue(tracks, index, shuffled: shuffled);
+  });
+
+  Future<void> append(List<LocalTrack> tracks) => _run(() async {
+    await _attach();
+    if (!_closed) await _engine.append(tracks);
   });
 
   Future<void> toggle() =>

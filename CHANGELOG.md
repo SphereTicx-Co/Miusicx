@@ -4,6 +4,27 @@ Historial de versiones públicas de Miusicx. El formato sigue [Keep a Changelog]
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-12
+
+### Added
+
+- Géneros en Biblioteca con collages, recuentos de canciones y álbumes y agrupación «Sin género». Las ediciones de etiquetas actualizan la clasificación.
+- Navegación por carpetas autorizadas con ruta, última ubicación y reproducción del nivel actual o de todo el árbol. Se pueden añadir canciones o colecciones a la cola y a las playlists.
+- Aleatorio dinámico predeterminado con historial persistente. Tras retroceder, Siguiente busca otra canción si hay alternativas. Ajustes permite elegir el orden clásico estable.
+- Información, ubicación y uso compartido de canciones. Edición local de etiquetas y portadas, con escritura opcional confirmada en archivos compatibles.
+- Búsqueda opcional de metadatos y portadas con MusicBrainz, Cover Art Archive, Wikidata y Wikimedia Commons.
+
+### Changed
+
+- Paneles de opciones integrados en el reproductor y la biblioteca. Caché de imágenes, collages y consultas en memoria y disco con controles en Ajustes.
+- Los controles del reproductor, la notificación y la pantalla de bloqueo usan el mismo historial de reproducción.
+
+### Known Issues
+
+- Al actualizar, la primera lectura de géneros renueva el índice de etiquetas y puede tardar en bibliotecas grandes. Las búsquedas en línea dependen de la disponibilidad de los proveedores.
+- Esta entrega se ha preparado para Android arm64-v8a. La validación funcional y visual en dispositivo queda pendiente.
+
+
 ## [0.3.5] - 2026-12-12
 
 ### Added
@@ -78,6 +99,7 @@ Historial de versiones públicas de Miusicx. El formato sigue [Keep a Changelog]
 
 - El primer escaneo de bibliotecas grandes puede tardar.
 
+[0.4.0]: https://github.com/SphereTicx-Co/Miusicx/releases/tag/v0.4.0
 [0.3.5]: https://github.com/SphereTicx-Co/Miusicx/releases/tag/v0.3.5
 [0.3.0]: https://github.com/SphereTicx-Co/Miusicx/releases/tag/v0.3.0
 [0.2.0]: https://github.com/SphereTicx-Co/Miusicx/releases/tag/v0.2.0

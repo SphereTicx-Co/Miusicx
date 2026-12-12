@@ -60,6 +60,10 @@ internal class PlaybackStore(context: Context) {
         val repeat: RepeatMode,
         val index: Int,
         val position: Int,
+        val history: List<Int>,
+        val branch: Int?,
+        val discarded: List<Int>,
+        val manual: List<Int>,
     )
 
     fun read(grants: Set<Uri>): Saved? = runCatching {
@@ -86,10 +90,15 @@ internal class PlaybackStore(context: Context) {
         val position = if (savedGeneration != null && progress.getString("generation", null) == savedGeneration) {
             progress.getInt("position", basePosition)
         } else basePosition
+        fun mapped(key: String): List<Int> {
+            val array = JSONArray(preferences.getString(key, "[]"))
+            return (0 until array.length()).mapNotNull { indexMap[array.optInt(it, -1)] }
+        }
         Saved(
             remaining.values.toList(), order, shuffled, repeat,
             active ?: (order.firstOrNull() ?: -1),
             if (active == null) 0 else position.coerceAtLeast(0),
+            mapped("history"), indexMap[preferences.getInt("branch", -1)], mapped("discarded"), mapped("manual"),
         )
     }.getOrNull()
 
@@ -123,7 +132,13 @@ internal class PlaybackStore(context: Context) {
             .putString("repeat", order.repeat.name)
             .putBoolean("shuffle", order.shuffled)
         if (queueChanged) edit.putString("queue", JSONArray(tracks.map { it.encode() }).toString())
-        if (orderChanged) edit.putString("order", JSONArray(order.indices).toString())
+        if (orderChanged || index != writtenIndex) {
+            if (orderChanged) edit.putString("order", JSONArray(order.indices).toString())
+            edit.putString("history", JSONArray(order.history).toString())
+                .putString("manual", JSONArray(order.manual).toString())
+                .putInt("branch", order.branch ?: -1)
+                .putString("discarded", JSONArray(order.discarded).toString())
+        }
         if (synchronous) edit.commit() else edit.apply()
         writtenTracks = tracks
         writtenOrder = order.indices

@@ -127,6 +127,7 @@ class _LibrarySearchState extends State<LibrarySearch> {
 
   void _applyQuery() {
     _debounce?.cancel();
+    if (_term == _input.text.trim()) return;
     _resetScroll();
     setState(() {
       _term = _input.text.trim();
@@ -279,7 +280,7 @@ class _LibrarySearchState extends State<LibrarySearch> {
         child: InfernoWidth(
           child: CustomScrollView(
             controller: _scroll,
-            scrollCacheExtent: const ScrollCacheExtent.pixels(0),
+            scrollCacheExtent: const ScrollCacheExtent.pixels(100),
             keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
             slivers: [
               SliverToBoxAdapter(

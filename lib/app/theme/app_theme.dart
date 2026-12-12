@@ -18,6 +18,14 @@ abstract final class Inferno {
   static const maxWidth = 640.0;
   static const radius = 14.0;
 
+  static Duration motion(BuildContext context) =>
+      MediaQuery.disableAnimationsOf(context)
+      ? Duration.zero
+      : const Duration(milliseconds: 190);
+  static AnimationStyle animation(BuildContext context) => AnimationStyle(
+    duration: motion(context),
+    reverseDuration: motion(context),
+  );
   static const chrome = SystemUiOverlayStyle.light;
 }
 
@@ -27,22 +35,88 @@ const _tabularFigures = [FontFeature.tabularFigures()];
 const _titleStyle = TextStyle(
   fontFamily: _inter,
   fontSize: 15,
+  height: 1.32,
+  letterSpacing: 0,
   fontWeight: FontWeight.w600,
 );
 const _metadataStyle = TextStyle(
   fontFamily: _inter,
   fontSize: 13,
+  height: 1.38,
+  letterSpacing: 0,
   fontWeight: FontWeight.w400,
 );
 const _labelStyle = TextStyle(
+  fontFamily: _inter,
   fontSize: 11,
+  height: 1.3,
+  letterSpacing: 0,
   fontWeight: FontWeight.w500,
   fontFeatures: _tabularFigures,
 );
 
+const _actionStyle = TextStyle(
+  fontFamily: _inter,
+  fontSize: 14,
+  fontWeight: FontWeight.w500,
+  height: 1.35,
+  letterSpacing: 0,
+);
+const _heading = TextStyle(
+  fontFamily: _plusJakartaSans,
+  fontSize: 18,
+  fontWeight: FontWeight.w700,
+  height: 1.25,
+  letterSpacing: 0,
+  color: Inferno.ink,
+);
+
+class _InfernoPages extends PageTransitionsBuilder {
+  const _InfernoPages();
+  @override
+  Duration get transitionDuration => const Duration(milliseconds: 210);
+  @override
+  Widget buildTransitions<T>(
+    PageRoute<T> route,
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) {
+    if (MediaQuery.disableAnimationsOf(context)) return child;
+    return FadeTransition(
+      opacity: animation.drive(CurveTween(curve: Curves.easeOut)),
+      child: child,
+    );
+  }
+}
+
 final miusicxDarkTheme = ThemeData(
   fontFamily: _inter,
+  pageTransitionsTheme: const PageTransitionsTheme(
+    builders: {
+      TargetPlatform.android: _InfernoPages(),
+      TargetPlatform.windows: _InfernoPages(),
+    },
+  ),
+  dialogTheme: const DialogThemeData(
+    titleTextStyle: _heading,
+    contentTextStyle: _metadataStyle,
+  ),
+  inputDecorationTheme: const InputDecorationThemeData(
+    labelStyle: _actionStyle,
+    hintStyle: _metadataStyle,
+  ),
   textTheme: const TextTheme(
+    titleLarge: _heading,
+    titleSmall: _actionStyle,
+    bodyLarge: _actionStyle,
+    bodySmall: TextStyle(
+      fontFamily: _inter,
+      fontSize: 12,
+      height: 1.33,
+      letterSpacing: 0,
+    ),
     headlineMedium: TextStyle(
       fontFamily: _plusJakartaSans,
       fontSize: 26,
@@ -51,6 +125,8 @@ final miusicxDarkTheme = ThemeData(
     headlineSmall: TextStyle(
       fontFamily: _plusJakartaSans,
       fontSize: 22,
+      height: 1.25,
+      letterSpacing: -.35,
       fontWeight: FontWeight.w700,
     ),
     titleMedium: _titleStyle,
@@ -73,6 +149,7 @@ final miusicxDarkTheme = ThemeData(
   ),
   popupMenuTheme: const PopupMenuThemeData(
     color: Inferno.surface,
+    textStyle: _actionStyle,
     shape: RoundedRectangleBorder(
       borderRadius: BorderRadius.all(Radius.circular(Inferno.radius)),
     ),
@@ -86,12 +163,7 @@ final miusicxDarkTheme = ThemeData(
     scrolledUnderElevation: 0,
     titleSpacing: Inferno.gutter,
     toolbarHeight: 52,
-    titleTextStyle: TextStyle(
-      fontFamily: _plusJakartaSans,
-      fontSize: 18,
-      fontWeight: FontWeight.w700,
-      color: Inferno.ink,
-    ),
+    titleTextStyle: _heading,
   ),
   filledButtonTheme: FilledButtonThemeData(
     style: FilledButton.styleFrom(

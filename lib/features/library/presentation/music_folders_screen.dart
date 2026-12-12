@@ -8,6 +8,8 @@ import '../../playback/presentation/playback_controller.dart';
 import '../domain/library_scan.dart';
 import '../domain/library_catalog.dart';
 import '../domain/local_track.dart';
+import 'cache_settings.dart';
+import '../../playback/data/android_playback.dart';
 import 'collection_widgets.dart';
 import 'library_controller.dart';
 
@@ -16,21 +18,33 @@ class MusicFoldersScreen extends StatelessWidget {
     super.key,
     required this.controller,
     this.bottomNavigationBar,
+    this.onCacheCleared,
   });
 
   final LibraryController controller;
   final Widget? bottomNavigationBar;
+  final VoidCallback? onCacheCleared;
 
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('Ajustes')),
     bottomNavigationBar: bottomNavigationBar,
-    body: SafeArea(child: MusicFoldersContent(controller: controller)),
+    body: SafeArea(
+      child: MusicFoldersContent(
+        controller: controller,
+        onCacheCleared: onCacheCleared,
+      ),
+    ),
   );
 }
 
 class MusicFoldersContent extends StatelessWidget {
-  const MusicFoldersContent({super.key, required this.controller});
+  const MusicFoldersContent({
+    super.key,
+    required this.controller,
+    this.onCacheCleared,
+  });
+  final VoidCallback? onCacheCleared;
 
   final LibraryController controller;
 
@@ -40,14 +54,23 @@ class MusicFoldersContent extends StatelessWidget {
     builder: (context, child) {
       final folders = controller.result?.folders ?? const <MusicFolder>[];
       return InfernoWidth(
-        child: _FolderList(controller: controller, folders: folders),
+        child: _FolderList(
+          controller: controller,
+          folders: folders,
+          onCacheCleared: onCacheCleared,
+        ),
       );
     },
   );
 }
 
 class _FolderList extends StatelessWidget {
-  const _FolderList({required this.controller, required this.folders});
+  const _FolderList({
+    required this.controller,
+    required this.folders,
+    this.onCacheCleared,
+  });
+  final VoidCallback? onCacheCleared;
 
   final LibraryController controller;
   final List<MusicFolder> folders;
@@ -181,6 +204,8 @@ class _FolderList extends StatelessWidget {
           },
         ),
       ),
+      const SliverToBoxAdapter(child: _ShuffleSettings()),
+      SliverToBoxAdapter(child: CacheSettings(onCleared: onCacheCleared)),
     ],
   );
 }
@@ -194,6 +219,7 @@ class LibraryOverview extends StatelessWidget {
     required this.playback,
     this.onFolders,
     required this.onArtists,
+    required this.onGenres,
   });
 
   final LibraryScan? result;
@@ -202,6 +228,7 @@ class LibraryOverview extends StatelessWidget {
   final PlaybackController playback;
   final VoidCallback? onFolders;
   final VoidCallback onArtists;
+  final VoidCallback onGenres;
 
   void _open(
     BuildContext context,
@@ -236,7 +263,7 @@ class LibraryOverview extends StatelessWidget {
     final tiles = <(IconData, String, String?, VoidCallback?)>[
       (
         LucideIcons.folder,
-        'Carpetas locales',
+        'Carpetas',
         folders == null ? null : folderCount(folders),
         onFolders,
       ),
@@ -247,6 +274,14 @@ class LibraryOverview extends StatelessWidget {
             ? '1 artista'
             : '${sortedArtists.length} artistas',
         onArtists,
+      ),
+      (
+        LucideIcons.tag,
+        'Géneros',
+        catalog.genres.length == 1
+            ? '1 género'
+            : '${catalog.genres.length} géneros',
+        onGenres,
       ),
       (
         LucideIcons.chartNoAxesCombined,
@@ -435,5 +470,63 @@ class _LibraryTracks extends StatelessWidget {
         ),
       ),
     ),
+  );
+}
+
+class _ShuffleSettings extends StatefulWidget {
+  const _ShuffleSettings();
+  @override
+  State<_ShuffleSettings> createState() => _ShuffleSettingsState();
+}
+
+class _ShuffleSettingsState extends State<_ShuffleSettings> {
+  static const engine = AndroidPlayback();
+  bool? dynamicMode;
+  bool saving = false;
+  @override
+  void initState() {
+    super.initState();
+    _update();
+  }
+
+  Future<void> _update([bool? next]) async {
+    setState(() => saving = true);
+    try {
+      if (next != null) await engine.setDynamic(next);
+      final value = next ?? await engine.dynamicMode();
+      if (mounted) setState(() => dynamicMode = value);
+    } on Exception {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('No se pudo acceder al modo aleatorio.'),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(
+    children: [
+      const CollectionSection(title: 'Modo aleatorio'),
+      for (final mode in [true, false])
+        ListTile(
+          leading: Icon(
+            dynamicMode == mode ? LucideIcons.circleCheck : LucideIcons.circle,
+            color: dynamicMode == mode ? Inferno.red : Inferno.muted,
+          ),
+          selected: dynamicMode == mode,
+          title: Text(mode ? 'Dinámico' : 'Clásico'),
+          subtitle: Text(
+            mode
+                ? 'Anterior vuelve al historial. Siguiente elige de nuevo.'
+                : 'Mantiene el mismo orden mezclado.',
+          ),
+          onTap: saving ? null : () => _update(mode),
+        ),
+    ],
   );
 }

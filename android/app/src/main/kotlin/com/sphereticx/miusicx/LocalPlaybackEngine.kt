@@ -83,7 +83,9 @@ internal class LocalPlaybackEngine(
             .filter { it.isReadPermission }.map { it.uri }.toSet()
         val saved = store.read(grants) ?: return
         queue = saved.tracks
-        order.restore(saved.shuffled, saved.repeat, saved.order)
+        order.restore(saved.shuffled, saved.repeat, saved.order, saved.history, saved.branch, saved.discarded, saved.manual,
+            context.getSharedPreferences("library_navigation", android.content.Context.MODE_PRIVATE)
+            .getBoolean("dynamic", true))
         if (saved.index in queue.indices) {
             load(saved.index, startWhenReady = false, initialPosition = saved.position)
         } else {
@@ -98,12 +100,32 @@ internal class LocalPlaybackEngine(
                 when (command) {
                     is PlaybackCommand.PlayQueue -> playQueue(command)
                     is PlaybackCommand.PlayQueued -> playQueued(command)
+                    is PlaybackCommand.Append -> {
+                        val additions = command.tracks.map { PlaybackTrack.from(it) }
+                        val start = queue.size
+                        queue = queue + additions
+                        if (start == 0 && queue.isNotEmpty()) {
+                            order.reset(queue.size, 0)
+                            load(0, startWhenReady = false)
+                        } else {
+                            order.append((start until queue.size).toList(), index)
+                            emit()
+                        }
+                    }
+                    is PlaybackCommand.Dynamic -> {
+                        order.setDynamic(command.enabled, index)
+                        emit()
+                    }
+                    PlaybackCommand.Refresh -> {
+                        queue = queue.map { SongFiles.updated(context,it) }
+                        emit()
+                    }
                     PlaybackCommand.ClearQueue -> clearQueue()
                     PlaybackCommand.Pause -> pause()
                     PlaybackCommand.Resume -> resume()
                     PlaybackCommand.Stop -> stop()
                     PlaybackCommand.Previous -> order.previous(index)?.let { load(it) } ?: emit()
-                    PlaybackCommand.Next -> order.next(index, automatic = false)?.let { load(it) } ?: emit()
+                    PlaybackCommand.Next -> order.next(index, false, ::sameSong)?.let { load(it) } ?: emit()
                     is PlaybackCommand.Seek -> seek(command.milliseconds)
                     is PlaybackCommand.ForgetTree -> forgetTree(command.uri)
                     PlaybackCommand.CycleRepeat -> {
@@ -131,6 +153,8 @@ internal class LocalPlaybackEngine(
         }
     }
 
+    private fun sameSong(first: Int, second: Int) = queue[first].uri == queue[second].uri
+
     private fun playQueue(command: PlaybackCommand.PlayQueue) {
         val tracks = command.tracks.map { PlaybackTrack.from(it) }
         require(command.index in tracks.indices)
@@ -144,6 +168,7 @@ internal class LocalPlaybackEngine(
         if (command.queueRevision != queueRevision || selected == null) {
             emit()
         } else if (selected != index) {
+            order.select(index, selected)
             load(selected)
         } else if (status == PlaybackStatus.PLAYING) {
             emit()
@@ -195,7 +220,7 @@ internal class LocalPlaybackEngine(
             updatePlayer {
                 if (status == PlaybackStatus.PLAYING) confirmPlayback(completed.currentPosition)
                 val next = if (status == PlaybackStatus.PLAYING || resumeOnFocusGain) {
-                    order.next(index, automatic = true)
+                    order.next(index, true, ::sameSong)
                 } else {
                     null
                 }
@@ -467,7 +492,7 @@ internal class LocalPlaybackEngine(
             queueRevision = queueRevision,
             statisticsRevision = statisticsRevision,
             index = slot,
-            nextArtworkUri = if (slot >= 0) order.indices.getOrNull(slot + 1)?.let { queue[it].uri } else null,
+            nextArtworkUri = if (slot >= 0 && !order.live) order.indices.getOrNull(slot + 1)?.let { queue[it].uri } else null,
             count = queue.size,
             canPrevious = order.canPrevious(index),
             canNext = order.canNext(index),
@@ -489,7 +514,7 @@ internal class LocalPlaybackEngine(
             val remap = remaining.withIndex().associate { (newIndex, oldIndex) -> oldIndex to newIndex }
             queue = remaining.map { queue[it] }
             order.remap(remap)
-            index = queue.indexOf(activeTrack)
+            index = remap[index] ?: -1
             if (index < 0) {
                 // A removed source may still have a readable descriptor until released.
                 releasePlayer()

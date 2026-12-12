@@ -46,9 +46,13 @@ class AndroidMusicLibrary {
             albumArtist: row['albumArtist'] as String?,
             trackNumber: row['trackNumber'] as int?,
             discNumber: row['discNumber'] as int?,
+            genre: row['genre'] as String?,
+            root: row['root'] as String?,
+            path: (row['path'] as List?)?.cast<String>() ?? const [],
             year: row['year'] as int?,
             modified: row['modified'] as int?,
             size: row['size'] as int?,
+            artVersion: row['artVersion'] as String?,
             duration: milliseconds == null || milliseconds < 0
                 ? null
                 : Duration(milliseconds: milliseconds),

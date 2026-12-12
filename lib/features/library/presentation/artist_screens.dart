@@ -218,7 +218,7 @@ class _ArtistsScreenState extends State<ArtistsScreen> {
                               child: ListView.builder(
                                 controller: _scroll,
                                 scrollCacheExtent:
-                                    const ScrollCacheExtent.pixels(0),
+                                    const ScrollCacheExtent.pixels(100),
                                 padding: const EdgeInsets.only(
                                   left: Inferno.gutter,
                                   right: 6,

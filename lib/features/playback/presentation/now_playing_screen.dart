@@ -10,6 +10,7 @@ import '../../../app/theme/app_theme.dart';
 import '../../../app/theme/inferno_widgets.dart';
 import '../domain/playback_state.dart';
 import 'playback_controller.dart';
+import 'song_tools.dart';
 import 'playback_feature_screens.dart';
 import 'playback_cover.dart';
 import 'playback_queue_sheet.dart';
@@ -115,7 +116,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
   Widget build(BuildContext context) {
     final transition = MediaQuery.disableAnimationsOf(context)
         ? Duration.zero
-        : const Duration(milliseconds: 420);
+        : const Duration(milliseconds: 220);
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: Inferno.chrome.copyWith(
         statusBarColor: Colors.transparent,
@@ -188,19 +189,25 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                     padding: EdgeInsets.symmetric(
                       horizontal: max(0, inset - 18),
                     ),
-                    child: _PlayerHeader(state: _controller.state),
+                    child: _PlayerHeader(
+                      state: _controller.state,
+                      controller: _controller,
+                    ),
                   );
                   final cover = Padding(
                     padding: EdgeInsets.symmetric(horizontal: inset),
                     child: Center(
                       child: RepaintBoundary(
-                        child: _AnimatedCover(
-                          bytes: _cover,
-                          colors: _colors,
-                          onDisplayed: (colors) =>
-                              _displayedColors.value = colors,
-                          size: size,
-                          duration: transition,
+                        child: SongSurface(
+                          controller: _controller,
+                          child: _AnimatedCover(
+                            bytes: _cover,
+                            colors: _colors,
+                            onDisplayed: (colors) =>
+                                _displayedColors.value = colors,
+                            size: size,
+                            duration: transition,
+                          ),
                         ),
                       ),
                     ),
@@ -285,7 +292,8 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
 }
 
 class _PlayerHeader extends StatelessWidget {
-  const _PlayerHeader({required this.state});
+  const _PlayerHeader({required this.state, required this.controller});
+  final PlaybackController controller;
 
   final PlaybackState state;
 
@@ -320,41 +328,7 @@ class _PlayerHeader extends StatelessWidget {
             ],
           ),
         ),
-        PopupMenuButton<bool>(
-          tooltip: 'Opciones del reproductor',
-          enabled: state.hasTrack,
-          icon: const Icon(LucideIcons.ellipsisVertical, size: 18),
-          itemBuilder: (_) => const [
-            PopupMenuItem(
-              value: true,
-              child: InfernoMenuLabel(
-                LucideIcons.info,
-                'Información de la canción',
-              ),
-            ),
-          ],
-          onSelected: (_) => showDialog<void>(
-            context: context,
-            builder: (context) => AlertDialog(
-              title: Text(state.title ?? 'Sin título'),
-              content: Text(
-                [
-                  ?state.artist,
-                  ?state.album,
-                  if (state.year case final year?) '$year',
-                  if (state.duration > Duration.zero)
-                    formatMediaTime(state.duration),
-                ].join(' · '),
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.of(context).pop(),
-                  child: const Text('Cerrar'),
-                ),
-              ],
-            ),
-          ),
-        ),
+        SongMenu(controller: controller),
       ],
     );
   }
@@ -502,11 +476,7 @@ class _PlaybackDetail extends StatelessWidget {
                           (state.hasTrack ? 'Sin título' : 'Sin canción'),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.headlineSmall?.copyWith(
-                        fontSize: 22,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: -.35,
-                      ),
+                      style: theme.textTheme.headlineSmall,
                     ),
                   ),
                   const SizedBox(height: 3),

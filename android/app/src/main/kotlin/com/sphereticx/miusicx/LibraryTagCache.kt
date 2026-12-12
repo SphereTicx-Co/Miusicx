@@ -8,7 +8,7 @@ import java.io.File
 
 /** Rebuildable index, confined to the SAF worker. Folder grants are checked by the scanner. */
 internal class LibraryTagCache(context: Context) {
-    private val file = AtomicFile(File(context.cacheDir, "library_tags_v1.json"))
+    private val file = AtomicFile(File(context.cacheDir, "library_tags_v2.json"))
     private val entries = HashMap<String, Entry>()
     private var loaded = false
     private var dirty = false

@@ -121,8 +121,18 @@ internal class PlaybackArtwork(
             context: Context, source: Uri, side: Int, stampHint: ArtworkStamp? = null,
         ): CachedArtwork? {
             if (Thread.currentThread().isInterrupted || !hasReadGrant(context, source)) return null
-            val stamp = stampHint ?: readStamp(context, source)
             val cache = ArtworkDiskCache.of(context)
+            SongFiles.artVersion(context,source)?.let { version ->
+                val custom = ResourceCache.digest("custom:$version")
+                cache.read(custom, side)?.let { return it }
+                SongFiles.cover(context,source)?.let { data ->
+                    val bytes = if (side >= 600) data else detailedThumbnail(data,side) ?: return null
+                    val image = CachedArtwork(bytes,null,if(side==PLAYER_SIDE) readPalette(data) else emptyList())
+                    if (version == SongFiles.artVersion(context,source)) cache.write(custom,side,image)
+                    return image
+                }
+            }
+            val stamp = stampHint ?: readStamp(context, source)
             val key = stamp?.takeIf { it.reliable }?.let { cache.key(source, it) }
             if (key != null) {
                 cache.read(key, side)?.let { return it }

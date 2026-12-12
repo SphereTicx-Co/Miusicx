@@ -105,7 +105,7 @@ class _AlbumsViewState extends State<AlbumsView> {
             8;
         return CustomScrollView(
           key: const PageStorageKey('albums'),
-          scrollCacheExtent: const ScrollCacheExtent.pixels(0),
+          scrollCacheExtent: const ScrollCacheExtent.pixels(100),
           slivers: [
             SliverToBoxAdapter(
               child: CollectionHeader(

@@ -29,6 +29,19 @@ internal class LocalPlaybackChannel(
     init {
         bound = context.bindService(Intent(context, PlaybackService::class.java), this, Context.BIND_AUTO_CREATE)
         methods.setMethodCallHandler { call, result ->
+            val settings = context.getSharedPreferences("library_navigation", Context.MODE_PRIVATE)
+            when (call.method) {
+                "lastFolder", "dynamicMode" -> {
+                    result.success(if (call.method == "lastFolder") settings.getString("folder", null)
+                        else settings.getBoolean("dynamic", true))
+                    return@setMethodCallHandler
+                }
+                "rememberFolder" -> {
+                    settings.edit().putString("folder", call.arguments as String).apply()
+                    result.success(null)
+                    return@setMethodCallHandler
+                }
+            }
             if (call.method == "connect") {
                 whenReady { if (it == null) result.error("player_unavailable", null, null) else result.success(null) }
                 return@setMethodCallHandler
@@ -77,6 +90,11 @@ internal class LocalPlaybackChannel(
                     call.argument<Int>("slot") ?: -1,
                     call.argument<Int>("queueRevision") ?: -1,
                 )
+                "append" -> PlaybackCommand.Append(call.argument<List<Map<String, String?>>>("tracks").orEmpty())
+                "setDynamic" -> PlaybackCommand.Dynamic(call.arguments as Boolean).also {
+                    settings.edit().putBoolean("dynamic", it.enabled).apply()
+                }
+                "refreshTrack" -> PlaybackCommand.Refresh
                 "clearQueue" -> PlaybackCommand.ClearQueue
                 "toggleShuffle" -> PlaybackCommand.ToggleShuffle
                 "cycleRepeat" -> PlaybackCommand.CycleRepeat

@@ -38,6 +38,7 @@ class PlaybackCover extends StatelessWidget {
           child: image == null
               ? fallback
               : Image(
+                  gaplessPlayback: true,
                   image: decodeToSize
                       ? ResizeImage(
                           MemoryImage(image),

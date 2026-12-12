@@ -49,18 +49,29 @@ class AndroidPlayback {
   }) => _commands.invokeMethod<void>('playQueue', {
     'index': index,
     'shuffled': ?shuffled,
-    'tracks': [
-      for (final track in tracks)
-        {
-          'uri': track.uri.toString(),
-          'title': track.title,
-          'artist': track.artist,
-          'album': track.album,
-          'year': track.year?.toString(),
-          'durationMs': track.duration?.inMilliseconds.toString(),
-        },
-    ],
+    'tracks': _encode(tracks),
   });
+
+  static List<Map<String, String?>> _encode(List<LocalTrack> tracks) => [
+    for (final track in tracks)
+      {
+        'uri': track.uri.toString(),
+        'title': track.title,
+        'artist': track.artist,
+        'album': track.album,
+        'year': track.year?.toString(),
+        'durationMs': track.duration?.inMilliseconds.toString(),
+      },
+  ];
+
+  Future<void> append(List<LocalTrack> tracks) =>
+      _commands.invokeMethod<void>('append', {'tracks': _encode(tracks)});
+  Future<bool?> dynamicMode() => _commands.invokeMethod<bool>('dynamicMode');
+  Future<void> setDynamic(bool enabled) =>
+      _commands.invokeMethod<void>('setDynamic', enabled);
+  Future<String?> lastFolder() => _commands.invokeMethod<String>('lastFolder');
+  Future<void> rememberFolder(String path) =>
+      _commands.invokeMethod<void>('rememberFolder', path);
 
   Future<void> playQueued(int slot, int queueRevision) =>
       _commands.invokeMethod<void>('playQueued', {

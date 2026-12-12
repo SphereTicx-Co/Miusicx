@@ -179,6 +179,7 @@ class PlaybackService : Service() {
             else -> false
         }
         if (startsAudio) enterForeground()
+        if(command == PlaybackCommand.Refresh) artwork.select(null)
         engine.submit(command, ++revision)
     }
 

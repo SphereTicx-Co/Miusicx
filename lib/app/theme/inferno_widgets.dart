@@ -1,3 +1,5 @@
+import 'dart:ui' show ImageFilter;
+
 import 'package:flutter/foundation.dart';
 import 'package:lucide_flutter/lucide_flutter.dart';
 import 'package:material_ui/material_ui.dart';
@@ -113,6 +115,7 @@ class InfernoBackdrop extends StatelessWidget {
                 opacity: 0.31,
                 child: Image.memory(
                   bytes,
+                  gaplessPlayback: true,
                   cacheWidth: 16,
                   cacheHeight: 16,
                   fit: BoxFit.cover,
@@ -307,26 +310,241 @@ class _Destination extends StatelessWidget {
   }
 }
 
+Future<T?> showInfernoPanel<T>(
+  BuildContext context, {
+  required WidgetBuilder builder,
+  bool editor = false,
+  bool nested = false,
+}) => showModalBottomSheet<T>(
+  context: context,
+  useSafeArea: true,
+  isScrollControlled: true,
+  enableDrag: !editor,
+  showDragHandle: false,
+  backgroundColor: Colors.transparent,
+  elevation: 0,
+  barrierColor: Colors.black.withValues(alpha: nested ? 0.48 : 0.38),
+  sheetAnimationStyle: Inferno.animation(context),
+  constraints: const BoxConstraints(maxWidth: Inferno.maxWidth),
+  builder: (ctx) {
+    final keyboard = MediaQuery.viewInsetsOf(ctx).bottom;
+    final safe = MediaQuery.paddingOf(ctx).bottom;
+    final radius = BorderRadius.circular(26);
+    return LayoutBuilder(
+      builder: (context, space) {
+        final bottom = keyboard > 0
+            ? keyboard + 6
+            : safe +
+                  ((space.maxHeight - 510) * (editor ? 0.18 : 0.32)).clamp(
+                    10.0,
+                    128.0,
+                  );
+        final content = Material(
+          color: nested ? const Color(0xFA1C1B1B) : const Color(0xD91B1919),
+          shape: RoundedRectangleBorder(
+            borderRadius: radius,
+            side: const BorderSide(color: Colors.white24),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onVerticalDragEnd: editor
+                      ? (details) {
+                          if ((details.primaryVelocity ?? 0) > 250) {
+                            Navigator.maybePop(ctx);
+                          }
+                        }
+                      : null,
+                  child: Center(
+                    child: Container(
+                      width: 58,
+                      height: 5,
+                      margin: const EdgeInsets.only(bottom: 14),
+                      decoration: BoxDecoration(
+                        color: Colors.white38,
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                    ),
+                  ),
+                ),
+                Flexible(child: Builder(builder: builder)),
+              ],
+            ),
+          ),
+        );
+        return Padding(
+          padding: EdgeInsets.fromLTRB(12, 8, 12, bottom),
+          child: ClipRRect(
+            borderRadius: radius,
+            child: nested
+                ? content
+                : BackdropFilter(
+                    filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+                    child: content,
+                  ),
+          ),
+        );
+      },
+    );
+  },
+);
+
+class InfernoPanelTitle extends StatelessWidget {
+  const InfernoPanelTitle(
+    this.title, {
+    super.key,
+    this.leading,
+    this.subtitle,
+    this.trailing,
+  });
+  final String title;
+  final String? subtitle;
+  final Widget? leading, trailing;
+  @override
+  Widget build(BuildContext context) {
+    final type = Theme.of(context).textTheme;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Row(
+        spacing: 14,
+        children: [
+          ?leading,
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: type.titleLarge,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                if (subtitle?.isNotEmpty == true) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    subtitle!,
+                    style: type.titleSmall?.copyWith(
+                      color: Inferno.ink.withValues(alpha: .8),
+                    ),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ],
+              ],
+            ),
+          ),
+          ?trailing,
+        ],
+      ),
+    );
+  }
+}
+
 class InfernoMenuLabel extends StatelessWidget {
-  const InfernoMenuLabel(this.icon, this.label, {super.key});
+  const InfernoMenuLabel(
+    this.icon,
+    this.label, {
+    super.key,
+    required this.onTap,
+    this.detail,
+    this.selected = false,
+  });
   final IconData icon;
   final String label;
+  final String? detail;
+  final VoidCallback? onTap;
+  final bool selected;
   @override
-  Widget build(BuildContext context) => Row(
-    mainAxisSize: MainAxisSize.min,
-    spacing: 12,
-    children: [
-      Icon(icon, size: 18),
-      Flexible(
-        child: Text(
-          label,
-          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-            fontSize: 14,
-            fontWeight: FontWeight.w500,
-            color: DefaultTextStyle.of(context).style.color,
+  Widget build(BuildContext context) {
+    final type = Theme.of(context).textTheme;
+    final color = onTap != null ? Inferno.ink : Colors.white38;
+    return Semantics(
+      button: true,
+      enabled: onTap != null,
+      selected: selected,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(12),
+        splashColor: Colors.white12,
+        highlightColor: Colors.white10,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 50),
+          child: Padding(
+            padding: EdgeInsets.symmetric(
+              horizontal: 6,
+              vertical: detail == null ? 10 : 16,
+            ),
+            child: Row(
+              spacing: 16,
+              children: [
+                Icon(icon, size: detail == null ? 23 : 27, color: color),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        label,
+                        style: type.titleMedium?.copyWith(color: color),
+                      ),
+                      if (detail != null) ...[
+                        const SizedBox(height: 3),
+                        Text(
+                          detail!,
+                          style: type.bodyMedium?.copyWith(
+                            color: Colors.white70,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                if (selected) const Icon(LucideIcons.check, size: 20),
+              ],
+            ),
           ),
         ),
       ),
-    ],
+    );
+  }
+}
+
+class InfernoMenuButton<T> extends StatelessWidget {
+  const InfernoMenuButton({
+    super.key,
+    required this.tooltip,
+    required this.header,
+    required this.options,
+    required this.onSelected,
+    this.enabled = true,
+  });
+  final String tooltip;
+  final bool enabled;
+  final Widget header;
+  final List<Widget> Function(BuildContext) options;
+  final ValueChanged<T> onSelected;
+  static const divider = Divider(height: 20, color: Colors.white24);
+  @override
+  Widget build(BuildContext context) => IconButton(
+    tooltip: tooltip,
+    icon: const Icon(LucideIcons.ellipsisVertical, size: 18),
+    onPressed: !enabled
+        ? null
+        : () async {
+            final result = await showInfernoPanel<T>(
+              context,
+              builder: (ctx) => SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [header, divider, ...options(ctx)],
+                ),
+              ),
+            );
+            if (context.mounted && result != null) onSelected(result);
+          },
   );
 }

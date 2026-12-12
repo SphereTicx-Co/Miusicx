@@ -1,13 +1,16 @@
 import 'dart:async';
 import 'dart:collection';
+import 'dart:convert';
+import 'dart:typed_data' show BytesBuilder;
 
 import 'package:flutter/foundation.dart';
 
 import '../../albums/domain/music_album.dart';
 import '../domain/local_track.dart';
 import 'android_music_library.dart';
+import 'resource_cache.dart';
 
-typedef _Stamp = ({int? modified, int? size, int revision});
+typedef _Stamp = ({int? modified, int? size, int revision, String? art});
 typedef _CoverKey = ({Uri uri, _Stamp stamp, bool sharp});
 
 typedef _TileSource = ({Uri uri, _Stamp stamp, AlbumKey? album});
@@ -43,7 +46,8 @@ class LibraryArtwork {
   int _workers = 0;
 
   _Stamp _stamp(Uri uri) =>
-      _stamps[uri] ?? (modified: null, size: null, revision: _revision);
+      _stamps[uri] ??
+      (modified: null, size: null, revision: _revision, art: null);
 
   void updateTracks(List<LocalTrack> tracks) {
     _revision++;
@@ -52,6 +56,7 @@ class LibraryArtwork {
         track.uri: (
           modified: track.modified,
           size: track.size,
+          art: track.artVersion,
           revision: (track.modified ?? 0) > 0 && (track.size ?? -1) >= 0
               ? 0
               : _revision,
@@ -212,7 +217,7 @@ class LibraryArtwork {
     }
     _pendingCollages.add(sources);
     // A cached thumbnail may resolve synchronously. Register the job first.
-    final images = Future.microtask(() => _loadTiles(id, sources, artist))
+    final images = Future.microtask(() => _storedTiles(id, sources, artist))
         .then((covers) {
           if (identical(_collages[id]?.tracks, sources)) {
             _collages[id] = (
@@ -238,6 +243,57 @@ class LibraryArtwork {
     while (_collages.length > 32 || bytes > _albumByteLimit) {
       bytes -= _collages.remove(_collages.keys.first)!.bytes;
     }
+  }
+
+  Future<List<Uint8List>> _storedTiles(
+    Object id,
+    List<_TileSource> sources,
+    bool artist,
+  ) async {
+    if (sources.isEmpty ||
+        sources.any((s) => s.stamp.revision != 0 && s.stamp.art == null)) {
+      return _loadTiles(id, sources, artist);
+    }
+    // Keep the original compressed tile layout so partial grids retain the themed fallback.
+    final key = jsonEncode([
+      artist,
+      for (final s in sources)
+        [
+          s.uri.toString(),
+          s.stamp.modified,
+          s.stamp.size,
+          s.stamp.art,
+          s.album?.artist,
+          s.album?.title,
+        ],
+    ]);
+    final stored = await ResourceCache.read('collages', key);
+    if (!identical(_collages[id]?.tracks, sources)) return const [];
+    if (stored != null) {
+      final tiles = <Uint8List>[];
+      final data = ByteData.sublistView(stored);
+      var offset = 0;
+      while (offset + 4 <= stored.length && tiles.length < 4) {
+        final n = data.getUint32(offset);
+        if (n == 0 || offset + 4 + n > stored.length) break;
+        offset += 4;
+        tiles.add(Uint8List.sublistView(stored, offset, offset + n));
+        offset += n;
+      }
+      if (offset == stored.length && tiles.isNotEmpty) return tiles;
+    }
+    final tiles = await _loadTiles(id, sources, artist);
+    if (tiles.isNotEmpty && identical(_collages[id]?.tracks, sources)) {
+      final buffer = BytesBuilder(copy: false);
+      for (final tile in tiles) {
+        buffer.add(
+          (ByteData(4)..setUint32(0, tile.length)).buffer.asUint8List(),
+        );
+        buffer.add(tile);
+      }
+      unawaited(ResourceCache.write('collages', key, buffer.takeBytes()));
+    }
+    return tiles;
   }
 
   Future<List<Uint8List>> _loadTiles(
@@ -285,10 +341,10 @@ class LibraryArtwork {
     }
   }
 
-  void clear() {
+  void clear({bool preserveTracks = false}) {
     discardOffscreenRequests();
     _revision++;
-    _stamps = {};
+    if (!preserveTracks) _stamps = {};
     _cache.clear();
     _albums.clear();
     _collages.clear();

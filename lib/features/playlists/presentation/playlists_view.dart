@@ -175,6 +175,7 @@ class PlaylistsView extends StatelessWidget {
                         ),
                         subtitle: Text(songCount(list.trackIds.length)),
                         trailing: _PlaylistMenu(
+                          list: list,
                           enabled: !playlists.busy,
                           onSelected: (action) =>
                               _editPlaylist(context, playlists, list, action),
@@ -197,7 +198,9 @@ class PlaylistsView extends StatelessWidget {
 enum _ListAction { addTracks, rename, delete }
 
 class _PlaylistMenu extends StatelessWidget {
+  final LocalPlaylist? list;
   const _PlaylistMenu({
+    required this.list,
     required this.enabled,
     required this.onSelected,
     this.addTracks,
@@ -208,28 +211,34 @@ class _PlaylistMenu extends StatelessWidget {
   final bool? addTracks;
 
   @override
-  Widget build(BuildContext context) => PopupMenuButton<_ListAction>(
+  Widget build(BuildContext context) => InfernoMenuButton<_ListAction>(
     tooltip: 'Opciones de la lista',
     enabled: enabled,
-    icon: const Icon(LucideIcons.ellipsisVertical, size: 18),
+    header: InfernoPanelTitle(
+      list?.name ?? 'Playlist',
+      subtitle: songCount(list?.trackIds.length ?? 0),
+      leading: const Icon(LucideIcons.listMusic, size: 28),
+    ),
     onSelected: onSelected,
-    itemBuilder: (_) => [
-      if (addTracks case final enabled?)
-        PopupMenuItem(
-          value: _ListAction.addTracks,
-          enabled: enabled,
-          child: const InfernoMenuLabel(
-            LucideIcons.listPlus,
-            'Añadir canciones',
-          ),
+    options: (ctx) => [
+      if (addTracks case final canAdd?)
+        InfernoMenuLabel(
+          LucideIcons.listPlus,
+          'Añadir canciones',
+          onTap: canAdd
+              ? () => Navigator.pop(ctx, _ListAction.addTracks)
+              : null,
         ),
-      const PopupMenuItem(
-        value: _ListAction.rename,
-        child: InfernoMenuLabel(LucideIcons.pencil, 'Renombrar'),
+      InfernoMenuLabel(
+        LucideIcons.pencil,
+        'Renombrar',
+        onTap: () => Navigator.pop(ctx, _ListAction.rename),
       ),
-      const PopupMenuItem(
-        value: _ListAction.delete,
-        child: InfernoMenuLabel(LucideIcons.trash2, 'Eliminar lista'),
+      InfernoMenuButton.divider,
+      InfernoMenuLabel(
+        LucideIcons.trash2,
+        'Eliminar lista',
+        onTap: () => Navigator.pop(ctx, _ListAction.delete),
       ),
     ],
   );
@@ -333,6 +342,7 @@ class PlaylistDetail extends StatelessWidget {
                 icon: const Icon(LucideIcons.search),
               ),
             _PlaylistMenu(
+              list: list,
               enabled: editing,
               addTracks: !library.busy,
               onSelected: (action) async {

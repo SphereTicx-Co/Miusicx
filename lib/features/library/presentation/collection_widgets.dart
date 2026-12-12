@@ -106,7 +106,7 @@ class CollectionCover extends StatelessWidget {
   Widget build(BuildContext context) => FutureBuilder<Uint8List?>(
     future: artwork,
     builder: (context, image) => PlaybackCover(
-      bytes: image.connectionState == ConnectionState.done ? image.data : null,
+      bytes: image.data,
       size: size,
       radius: radius,
       decodeToSize: decodeToSize,
@@ -245,7 +245,7 @@ class LibraryTrackTile extends StatelessWidget {
                 if (menu != null || onPlay != null)
                   SizedBox(
                     width: 44,
-                    child: menu ?? _trackMenu(context, song, onPlay!),
+                    child: menu ?? _trackMenu(context, song, onPlay!, artwork),
                   ),
               ],
             ),
@@ -382,43 +382,54 @@ class CollectionCoverStrip extends StatelessWidget {
   }
 }
 
-Widget _trackMenu(BuildContext context, LocalTrack track, VoidCallback play) =>
-    PopupMenuButton<bool>(
-      tooltip: 'Opciones de ${track.title ?? 'canción'}',
-      icon: const Icon(LucideIcons.ellipsisVertical, size: 18),
-      onSelected: (playNow) {
-        if (playNow) {
-          play();
-        } else {
-          showDialog<void>(
-            context: context,
-            builder: (context) => AlertDialog(
-              title: Text(track.title ?? 'Sin título'),
-              content: Text(
-                [
-                  track.artist,
-                  track.album,
-                  track.year?.toString(),
-                ].nonNulls.join(' · '),
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(context),
-                  child: const Text('Cerrar'),
-                ),
-              ],
+Widget _trackMenu(
+  BuildContext context,
+  LocalTrack track,
+  VoidCallback play,
+  Future<Uint8List?>? artwork,
+) => InfernoMenuButton<bool>(
+  header: InfernoPanelTitle(
+    track.title ?? 'Sin título',
+    subtitle: [track.artist, track.album].nonNulls.join(' · '),
+    leading: CollectionCover(artwork: artwork, size: 60, radius: 10),
+  ),
+  tooltip: 'Opciones de ${track.title ?? 'canción'}',
+
+  onSelected: (playNow) {
+    if (playNow) {
+      play();
+    } else {
+      showDialog<void>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text(track.title ?? 'Sin título'),
+          content: Text(
+            [
+              track.artist,
+              track.album,
+              track.year?.toString(),
+            ].nonNulls.join(' · '),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Cerrar'),
             ),
-          );
-        }
-      },
-      itemBuilder: (context) => const [
-        PopupMenuItem(
-          value: true,
-          child: InfernoMenuLabel(LucideIcons.play, 'Reproducir desde aquí'),
+          ],
         ),
-        PopupMenuItem(
-          value: false,
-          child: InfernoMenuLabel(LucideIcons.info, 'Información'),
-        ),
-      ],
-    );
+      );
+    }
+  },
+  options: (ctx) => [
+    InfernoMenuLabel(
+      LucideIcons.play,
+      'Reproducir desde aquí',
+      onTap: () => Navigator.pop(ctx, true),
+    ),
+    InfernoMenuLabel(
+      LucideIcons.info,
+      'Información',
+      onTap: () => Navigator.pop(ctx, false),
+    ),
+  ],
+);

@@ -29,6 +29,7 @@ import java.util.concurrent.TimeUnit
 internal class ArtistPortraitChannel(context: Context, messenger: BinaryMessenger) {
     private val app = context.applicationContext
     private val preferences = app.getSharedPreferences("artist_portraits", Context.MODE_PRIVATE)
+    private val resources by lazy { ResourceCache.of(app) }
     private val directory = File(app.filesDir, "artist_portraits")
     private val connectivity = app.getSystemService(ConnectivityManager::class.java)
     private val main = Handler(Looper.getMainLooper())
@@ -72,7 +73,7 @@ internal class ArtistPortraitChannel(context: Context, messenger: BinaryMessenge
             .joinToString("") { "%02x".format(it.toInt() and 255) }
         val cached = AtomicFile(File(directory, key))
         val now = System.currentTimeMillis()
-        val existing = runCatching { readCached(cached) }.getOrNull()
+        val existing = synchronized(resources) { runCatching { readCached(cached).also { resources.touch(cached.baseFile) } }.getOrNull() }
         val previous = existing?.info
         val previousBytes = existing?.bytes
         val fallback = if (previous != null && previousBytes != null) previous.toMessage(previousBytes) else null
@@ -129,7 +130,7 @@ internal class ArtistPortraitChannel(context: Context, messenger: BinaryMessenge
         }
     }
 
-    private fun cache(file: AtomicFile, metadata: JSONObject, bytes: ByteArray?) {
+    private fun cache(file: AtomicFile, metadata: JSONObject, bytes: ByteArray?) = synchronized(resources) {
         runCatching {
             directory.mkdirs()
             val stream = file.startWrite()
@@ -141,20 +142,9 @@ internal class ArtistPortraitChannel(context: Context, messenger: BinaryMessenge
                 file.failWrite(stream)
                 throw error
             }
-            val files = directory.listFiles { item -> item.name.matches(cacheName) }.orEmpty()
-            var size = files.sumOf { it.length() }
-            var excess = files.size - 512
-            if (excess > 0 || size > CACHE_BUDGET) {
-                for (oldest in files.sortedBy { it.lastModified() }) {
-                    if (excess <= 0 && size <= CACHE_BUDGET) break
-                    val length = oldest.length()
-                    if (oldest != file.baseFile && oldest.delete()) {
-                        size -= length
-                        excess--
-                    }
-                }
-            }
+            resources.written(file.baseFile)
         }
+        Unit
     }
 
     private fun findPortrait(name: String): Portrait? {
@@ -302,13 +292,11 @@ internal class ArtistPortraitChannel(context: Context, messenger: BinaryMessenge
         const val MAX_JSON = 1024 * 1024
         const val MAX_IMAGE = 256 * 1024
         const val MAX_METADATA = 8192
-        const val CACHE_BUDGET = 32 * 1024 * 1024
         val itemId = Regex("Q[1-9][0-9]*")
         val musicBrainzId = Regex("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
         val attributedLicense =
             Regex("""https://creativecommons[.]org/licenses/(by|by-sa)/(2[.]0|2[.]5|3[.]0|4[.]0)""")
         val thumbnailHosts = setOf("thumb.wikimedia.org", "upload.wikimedia.org")
-        val cacheName = Regex("[0-9a-f]{64}")
         val rasterTypes = setOf("image/jpeg", "image/png", "image/webp")
     }
 }

@@ -9,6 +9,14 @@
         android:label="Miusicx"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
+        <provider
+            android:name=".SongShareProvider"
+            android:authorities="${applicationId}.share"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/song_share" />
+        </provider>
         <service
             android:name=".PlaybackService"
             android:exported="false"

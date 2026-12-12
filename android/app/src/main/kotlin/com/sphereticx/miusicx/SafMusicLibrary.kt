@@ -13,6 +13,7 @@ internal class SafMusicLibrary(
     private val context: Context,
     private val cancellation: CancellationSignal,
 ) {
+    private val app=context.applicationContext
     private val resolver = context.contentResolver
     private val preferences = context.getSharedPreferences("music_library", Context.MODE_PRIVATE)
     private val folderKey = "saf_folders"
@@ -88,14 +89,14 @@ internal class SafMusicLibrary(
     }
 
     private fun scanTree(tree: Uri, root: String, tracks: MutableMap<String, Map<String, Any?>>): Boolean {
-        val pending = ArrayDeque<String>()
-        pending.add(root)
+        val pending = ArrayDeque<Pair<String, List<String>>>()
+        pending.add(root to emptyList())
         val visited = hashSetOf<String>()
         var complete = true
 
         while (pending.isNotEmpty()) {
             cancellation.throwIfCanceled()
-            val parent = pending.removeLast()
+            val (parent, path) = pending.removeLast()
             if (!visited.add(parent)) continue
             val children = try {
                 readChildren(tree, parent)
@@ -108,14 +109,16 @@ internal class SafMusicLibrary(
             for (child in children) {
                 cancellation.throwIfCanceled()
                 if (child.mime == Document.MIME_TYPE_DIR) {
-                    pending.add(child.id)
+                    pending.add(child.id to (path + listOf(child.id, child.name ?: child.id)))
                 } else if (child.isAudio && !child.isVirtual) {
                     // Document IDs identify files across overlapping grants from the same provider.
                     val id = DocumentsContract.buildDocumentUri(requireNotNull(tree.authority), child.id).toString()
                     if (id in tracks) continue
                     val uri = DocumentsContract.buildDocumentUriUsingTree(tree, child.id)
                     try {
-                        tracks[id] = readTrack(id, uri, child)
+                        tracks[id] = readTrack(id, uri, child) + mapOf(
+                            "root" to tree.toString(), "path" to path,
+                        )
                     } catch (_: SecurityException) {
                         complete = false
                     }
@@ -154,13 +157,14 @@ internal class SafMusicLibrary(
         val tags = metadata.read(id, child.modified, child.size) ?: readTags(uri).also {
             metadata.add(id, child.modified, child.size, it)
         }
-        return tags + mapOf(
+        return SongFiles.tags(app,uri,tags + mapOf(
             "id" to id,
             "uri" to uri.toString(),
+            "artVersion" to SongFiles.artVersion(app,uri),
             "modified" to child.modified,
             "size" to child.size,
             "title" to (tags["title"] ?: child.name?.substringBeforeLast('.')),
-        )
+        ))
     }
 
     private fun readTags(uri: Uri): Map<String, Any?> {
@@ -172,6 +176,7 @@ internal class SafMusicLibrary(
                 "title" to tag(MediaMetadataRetriever.METADATA_KEY_TITLE),
                 "artist" to tag(MediaMetadataRetriever.METADATA_KEY_ARTIST),
                 "album" to tag(MediaMetadataRetriever.METADATA_KEY_ALBUM),
+                "genre" to tag(MediaMetadataRetriever.METADATA_KEY_GENRE),
                 "year" to PlaybackArtwork.embeddedYear(retriever),
                 "albumArtist" to tag(MediaMetadataRetriever.METADATA_KEY_ALBUMARTIST),
                 "trackNumber" to tag(MediaMetadataRetriever.METADATA_KEY_CD_TRACK_NUMBER)?.substringBefore('/')?.toIntOrNull(),
