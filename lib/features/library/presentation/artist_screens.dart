@@ -11,11 +11,11 @@ import '../domain/library_catalog.dart';
 import '../domain/local_track.dart';
 import 'artist_cover.dart';
 import 'collection_widgets.dart';
-import 'library_search.dart' show normalizeLibraryText;
+import 'indexed_collection.dart';
+import '../domain/alphabet.dart';
 
 enum _ArtistSort {
   all('Todos'),
-  alphabetic('A–Z'),
   popular('Más escuchados'),
   added('Añadidos recientemente');
 
@@ -92,10 +92,10 @@ class _ArtistsScreenState extends State<ArtistsScreen> {
   }
 
   final _scroll = ScrollController();
-  late final _alphabetic = [
-    for (final artist in widget.catalog.artists)
-      (key: normalizeLibraryText(artist.name), artist: artist),
-  ]..sort((a, b) => a.key.compareTo(b.key));
+  late final _alphabetic = alphabetical(widget.catalog.artists, (a) => a.name);
+  late final _sections = sectionsOf(
+    _alphabetic.map((a) => alphabetKey(a.name)),
+  );
   late final _albums = {
     for (final artist in widget.catalog.artists)
       artist.name: artist.songs.map(MusicAlbum.keyFor).nonNulls.toSet().length,
@@ -108,17 +108,13 @@ class _ArtistsScreenState extends State<ArtistsScreen> {
   }
 
   List<LibraryArtist> _ordered(LibraryActivity activity) {
-    if (_sort == _ArtistSort.all || _sort == _ArtistSort.alphabetic) {
-      return [for (final entry in _alphabetic) entry.artist];
+    if (_sort == _ArtistSort.all) {
+      return _alphabetic;
     }
     final ranked =
         [
           for (final (index, entry) in _alphabetic.indexed)
-            (
-              index: index,
-              artist: entry.artist,
-              score: _score(entry.artist, activity),
-            ),
+            (index: index, artist: entry, score: _score(entry, activity)),
         ]..sort((a, b) {
           final score = b.score.compareTo(a.score);
           return score == 0 ? a.index.compareTo(b.index) : score;
@@ -145,13 +141,7 @@ class _ArtistsScreenState extends State<ArtistsScreen> {
     valueListenable: widget.activity,
     builder: (context, activity, _) {
       final artists = _ordered(activity);
-      final letters = <String, int>{};
-      if (_sort == _ArtistSort.all || _sort == _ArtistSort.alphabetic) {
-        for (final (index, entry) in _alphabetic.indexed) {
-          final match = RegExp(r'^[a-z]').stringMatch(entry.key);
-          letters.putIfAbsent(match?.toUpperCase() ?? '#', () => index);
-        }
-      }
+      final byName = _sort == _ArtistSort.all;
       final extent = MediaQuery.textScalerOf(context).scale(15) * 3 + 30;
       return Scaffold(
         appBar: AppBar(
@@ -212,75 +202,39 @@ class _ArtistsScreenState extends State<ArtistsScreen> {
                       ? const Center(
                           child: Text('Aún no hay artistas en la biblioteca.'),
                         )
-                      : Row(
-                          children: [
-                            Expanded(
-                              child: ListView.builder(
-                                controller: _scroll,
-                                scrollCacheExtent:
-                                    const ScrollCacheExtent.pixels(100),
-                                padding: const EdgeInsets.only(
-                                  left: Inferno.gutter,
-                                  right: 6,
-                                ),
-                                itemExtent: extent,
-                                itemCount: artists.length,
-                                itemBuilder: (context, index) {
-                                  final artist = artists[index];
-                                  return ListTile(
-                                    contentPadding: EdgeInsets.zero,
-                                    leading: ArtistCover(
-                                      key: ValueKey((
-                                        artist.name,
-                                        _portraitRevision,
-                                      )),
-                                      artist: artist,
-                                      artwork: widget.playback.libraryArtwork,
-                                    ),
-                                    title: Text(
-                                      artist.name,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                    subtitle: Text(
-                                      '${songCount(artist.songs.length)} · ${albumCount(_albums[artist.name]!)}',
-                                      maxLines: 2,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                    trailing: const Icon(
-                                      LucideIcons.chevronRight,
-                                      size: 18,
-                                    ),
-                                    onTap: () => widget.onArtist(artist),
-                                  );
-                                },
+                      : IndexedCollection(
+                          controller: _scroll,
+                          sections: byName ? _sections : const [],
+                          itemExtent: extent,
+                          itemCount: artists.length,
+                          itemBuilder: (context, index) {
+                            final artist = artists[index];
+                            return ListTile(
+                              contentPadding: const EdgeInsets.symmetric(
+                                horizontal: Inferno.gutter,
                               ),
-                            ),
-                            if (letters.length > 1)
-                              SizedBox(
-                                width: 48,
-                                child: ListView(
-                                  children: [
-                                    for (final entry in letters.entries)
-                                      TextButton(
-                                        style: TextButton.styleFrom(
-                                          padding: EdgeInsets.zero,
-                                        ),
-                                        onPressed: () {
-                                          if (!_scroll.hasClients) return;
-                                          _scroll.jumpTo(
-                                            (entry.value * extent).clamp(
-                                              0.0,
-                                              _scroll.position.maxScrollExtent,
-                                            ),
-                                          );
-                                        },
-                                        child: Text(entry.key),
-                                      ),
-                                  ],
-                                ),
+                              leading: ArtistCover(
+                                key: ValueKey((artist.name, _portraitRevision)),
+                                artist: artist,
+                                artwork: widget.playback.libraryArtwork,
                               ),
-                          ],
+                              title: Text(
+                                artist.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              subtitle: Text(
+                                '${songCount(artist.songs.length)} · ${albumCount(_albums[artist.name]!)}',
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              trailing: const Icon(
+                                LucideIcons.chevronRight,
+                                size: 18,
+                              ),
+                              onTap: () => widget.onArtist(artist),
+                            );
+                          },
                         ),
                 ),
               ],
@@ -328,7 +282,7 @@ class _ArtistDetailState extends State<ArtistDetail> {
         actions: [
           IconButton(
             tooltip: 'Buscar música',
-            onPressed: widget.onSearch,
+            onPressed: () => widget.playback.browseTracks!(tracks, {}),
             icon: const Icon(LucideIcons.search, size: 21),
           ),
         ],
@@ -340,7 +294,9 @@ class _ArtistDetailState extends State<ArtistDetail> {
             valueListenable: widget.activity,
             builder: (context, activity, _) {
               final popular = activity.mostPlayed(tracks).take(3).toList();
-              return CustomScrollView(
+              return CollectionScrollView(
+                tracks: tracks,
+                playback: widget.playback,
                 slivers: [
                   SliverToBoxAdapter(
                     child: CollectionHeader(
@@ -357,11 +313,9 @@ class _ArtistDetailState extends State<ArtistDetail> {
                         artwork: artwork,
                         size: 138,
                       ),
-                      actions: CollectionPlayButtons(
+                      actions: CollectionPlayButton(
                         tracks: tracks,
                         playback: widget.playback,
-                        paired: true,
-                        primaryLabel: 'Reproducir',
                       ),
                     ),
                   ),
@@ -442,6 +396,8 @@ class _ArtistDetailState extends State<ArtistDetail> {
       itemBuilder: (context, i) {
         final track = tracks[i];
         return LibraryTrackTile(
+          scope: tracks,
+          player: widget.playback,
           track: track,
           artwork: widget.playback.libraryArtwork.track(track.uri),
           onPlay: () => widget.playback.playQueue(tracks, i, shuffled: false),

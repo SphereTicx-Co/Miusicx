@@ -64,8 +64,10 @@ class AndroidPlayback {
       },
   ];
 
-  Future<void> append(List<LocalTrack> tracks) =>
-      _commands.invokeMethod<void>('append', {'tracks': _encode(tracks)});
+  Future<void> append(List<LocalTrack> tracks, {bool next = false}) => _commands
+      .invokeMethod<void>('append', {'tracks': _encode(tracks), 'next': next});
+  Future<void> favorites(List<String> ids, bool enabled) => _commands
+      .invokeMethod<void>('favorites', {'ids': ids, 'enabled': enabled});
   Future<bool?> dynamicMode() => _commands.invokeMethod<bool>('dynamicMode');
   Future<void> setDynamic(bool enabled) =>
       _commands.invokeMethod<void>('setDynamic', enabled);

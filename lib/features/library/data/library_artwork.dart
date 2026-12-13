@@ -41,6 +41,7 @@ class LibraryArtwork {
   Map<Uri, _Stamp> _stamps = {};
   int _revision = 0;
   int _generation = 0;
+  int _cacheEpoch = 0;
   int _bytes = 0;
   int _albumBytes = 0;
   int _workers = 0;
@@ -86,6 +87,7 @@ class LibraryArtwork {
       return cached.future;
     }
     return _pending.putIfAbsent(key, () {
+      final epoch = _cacheEpoch;
       final result = Completer<Uint8List?>();
       final group = visible ? _visible : _alternatives;
       group.add((
@@ -101,8 +103,8 @@ class LibraryArtwork {
               );
             }
           } finally {
-            _pending.remove(key);
-            if (key.stamp == _stamp(uri)) {
+            if (identical(_pending[key], result.future)) _pending.remove(key);
+            if (epoch == _cacheEpoch && key.stamp == _stamp(uri)) {
               final size = image?.lengthInBytes ?? 0;
               _cache[key] = (future: SynchronousFuture(image), size: size);
               _bytes += size;
@@ -110,7 +112,9 @@ class LibraryArtwork {
                 _bytes -= _cache.remove(_cache.keys.first)!.size;
               }
             }
-            result.complete(key.stamp == _stamp(uri) ? image : null);
+            result.complete(
+              epoch == _cacheEpoch && key.stamp == _stamp(uri) ? image : null,
+            );
           }
         },
         cancel: () {
@@ -343,6 +347,8 @@ class LibraryArtwork {
 
   void clear({bool preserveTracks = false}) {
     discardOffscreenRequests();
+    _cacheEpoch++;
+    _pending.clear();
     _revision++;
     if (!preserveTracks) _stamps = {};
     _cache.clear();

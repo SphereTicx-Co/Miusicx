@@ -18,8 +18,10 @@ class ArtistPortraits {
 
   static final _cache = <String, ArtistPortrait>{};
   static final _pending = <String, Future<ArtistPortrait?>>{};
+  static int _epoch = 0;
   static int _bytes = 0;
   static void clear() {
+    _epoch++;
     _cache.clear();
     _bytes = 0;
   }
@@ -45,13 +47,17 @@ class ArtistPortraits {
     final key = name.trim().toLowerCase();
     (_waiting[key] ??= []).add(visible);
     return _pending.putIfAbsent(key, () async {
+      final epoch = _epoch;
       final previous = _tail;
       final done = Completer<void>();
       _tail = done.future;
       try {
         await previous;
-        if (!_waiting[key]!.any((check) => check())) return null;
+        if (epoch != _epoch || !_waiting[key]!.any((check) => check())) {
+          return null;
+        }
         final portrait = await _read(name);
+        if (epoch != _epoch) return null;
         if (portrait != null) {
           _cache[key] = portrait;
           _bytes += portrait.bytes.lengthInBytes;

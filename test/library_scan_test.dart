@@ -31,6 +31,33 @@ void _mock(Future<Object?> Function(MethodCall) handler) {
   addTearDown(() => messenger.setMockMethodCallHandler(_channel, null));
 }
 
+void _mockSettings() {
+  final messenger =
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+  messenger.setMockMethodCallHandler(
+    const MethodChannel('com.sphereticx.miusicx/playback'),
+    (call) async => call.method == 'dynamicMode' ? false : null,
+  );
+  messenger.setMockMethodCallHandler(
+    const MethodChannel('com.sphereticx.miusicx/cache'),
+    (call) async => call.method == 'stats'
+        ? {
+            for (final k in [
+              'total',
+              'covers',
+              'portraits',
+              'collages',
+              'queries',
+              'images',
+            ])
+              k: 0,
+            'limit': 100,
+            'automatic': true,
+          }
+        : null,
+  );
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -156,7 +183,7 @@ void main() {
       expect(find.text('Escuchadas recientemente'), findsNothing);
       await tester.tap(find.text('Biblioteca'));
       await tester.pumpAndSettle();
-      expect(find.text('Carpetas locales'), findsOneWidget);
+      expect(find.text('Carpetas'), findsOneWidget);
       expect(find.text('Artistas'), findsOneWidget);
 
       await tester.tap(find.byTooltip('Buscar música'));
@@ -169,12 +196,6 @@ void main() {
       await tester.tap(find.text('Información'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Cerrar'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Álbumes').first);
-      await tester.pumpAndSettle();
-      expect(find.text('Canción de prueba'), findsNothing);
-      expect(find.text('Álbum de prueba'), findsOneWidget);
-      await tester.tap(find.text('Todas').first);
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(EditableText), 'cancion prueba');
       await tester.pump(const Duration(milliseconds: 180));
@@ -212,11 +233,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
     expect(tester.getSize(find.text('Reproducir')).width, greaterThan(0));
-    final chips = ['Todas', 'Recientes', 'Más escuchadas', 'A–Z'];
-    final chipCenters = [
-      for (final chip in chips) tester.getCenter(find.text(chip)).dy,
-    ];
-    expect(chipCenters.toSet(), hasLength(1));
+    for (final label in ['Todas', 'Recientes', 'Más escuchadas']) {
+      expect(find.text(label), findsNothing);
+    }
 
     final first = find.text('A');
     final last = find.text('D');
@@ -224,15 +243,10 @@ void main() {
       tester.getTopLeft(first).dy,
       greaterThan(tester.getBottomLeft(find.text('Todas las canciones')).dy),
     );
-    final from = tester.getCenter(first);
-    final to = tester.getCenter(last);
-    final finger = await tester.startGesture(from);
+    expect(find.text('A–Z'), findsNothing);
+    await tester.drag(find.text('A pista 1'), const Offset(0, -1900));
     await tester.pumpAndSettle();
-    await finger.moveTo(to);
-    await tester.pumpAndSettle();
-    await finger.up();
-    await tester.pumpAndSettle();
-
+    expect(last.hitTestable(), findsOneWidget);
     expect(find.text('D pista 0').hitTestable(), findsOneWidget);
     expect(find.text('A pista 0').hitTestable(), findsNothing);
     expect(tester.takeException(), isNull);
@@ -269,18 +283,22 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Escuchadas recientemente'), findsOneWidget);
     final a = find.text('A');
-    final z = find.text('Z');
     expect(a.hitTestable(), findsOneWidget);
-    expect(z.hitTestable(), findsOneWidget);
-    final initial = tester.getCenter(z);
-    final start = tester.getCenter(a);
-
-    await tester.dragFrom(const Offset(170, 365), const Offset(0, -310));
+    final scroll = Scrollable.of(tester.element(a)).position;
+    final offset =
+        tester.getTopLeft(a).dy -
+        tester.getTopLeft(find.byType(CustomScrollView).first).dy;
+    scroll.jumpTo(offset + 18);
+    await tester.pump();
+    final top = tester.getTopLeft(a).dy;
+    scroll.jumpTo(offset + 70);
+    await tester.pump();
+    expect(tester.getTopLeft(a).dy, top);
+    expect(a.hitTestable(), findsOneWidget);
+    scroll.jumpTo(scroll.maxScrollExtent);
     await tester.pumpAndSettle();
-    expect(a.hitTestable(), findsOneWidget);
-    expect(z.hitTestable(), findsOneWidget);
-    expect(tester.getCenter(z), initial);
-    expect(tester.getCenter(a), start);
+    expect(find.text('Z').hitTestable(), findsOneWidget);
+    await tester.pump(const Duration(seconds: 2));
   });
 
   test(
@@ -385,6 +403,7 @@ void main() {
     await tester.pumpWidget(const MiusicxApp());
     await tester.pumpAndSettle();
     expect(find.text('Canción de prueba'), findsOneWidget);
+    _mockSettings();
     await tester.tap(find.byTooltip('Ajustes'));
     await tester.pumpAndSettle();
     expect(find.text('Carpetas musicales'), findsOneWidget);
@@ -422,6 +441,7 @@ void main() {
       find.text('Revisa el acceso a tus carpetas en Ajustes.'),
       findsOneWidget,
     );
+    _mockSettings();
     await tester.tap(find.byTooltip('Ajustes'));
     await tester.pumpAndSettle();
     expect(
@@ -459,6 +479,7 @@ void main() {
       await tester.tap(find.text('Reintentar'));
       await tester.pump();
       expect(find.bySemanticsLabel('Buscando canciones'), findsOneWidget);
+      _mockSettings();
       await tester.tap(find.byTooltip('Ajustes'));
       expect(scans, 2);
 

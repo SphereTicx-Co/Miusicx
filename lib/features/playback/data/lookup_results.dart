@@ -5,7 +5,10 @@ import 'dart:typed_data';
 
 enum LookupFailure implements Exception {
   offline('Sin conexión a Internet.'),
+  dns('No se pudo resolver la dirección del proveedor.'),
+  tls('No se pudo establecer una conexión segura.'),
   unavailable('Servicio temporalmente no disponible.'),
+  busy('Proveedor ocupado. Inténtalo más tarde.'),
   limited('Límite de consultas alcanzado.'),
   timeout('Tiempo de espera agotado.'),
   missing('No se encontraron coincidencias.'),
@@ -20,6 +23,11 @@ enum LookupFailure implements Exception {
         error is SocketException &&
             const {110, 10060}.contains(error.osError?.errorCode)) {
       return timeout;
+    }
+    if (error is TlsException) return tls;
+    if (error is SocketException &&
+        error.message.toLowerCase().contains('host lookup')) {
+      return dns;
     }
     if (error is IOException) return unavailable;
     return invalid;

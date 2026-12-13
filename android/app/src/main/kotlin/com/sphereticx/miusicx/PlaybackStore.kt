@@ -83,7 +83,7 @@ internal class PlaybackStore(context: Context) {
         val indexMap = remaining.keys.withIndex().associate { (index, original) -> original to index }
         val stored = JSONArray(preferences.getString("order", "[]"))
         val restored = (0 until stored.length()).mapNotNull { indexMap[stored.getInt(it)] }.distinct()
-        val order = if (shuffled && restored.size == remaining.size) restored else remaining.values.indices.toList()
+        val order = if (restored.size == remaining.size) restored else remaining.values.indices.toList()
         val active = indexMap[preferences.getInt("active", -1)]
         val basePosition = preferences.getInt("position", 0)
         val savedGeneration = preferences.getString("generation", null)

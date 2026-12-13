@@ -26,7 +26,12 @@ internal class PlaybackOrder {
         if (shuffled) changeOrder(indices.size, active)
     }
 
-    fun append(added: List<Int>, active: Int) {
+    fun append(added: List<Int>, active: Int, next: Boolean = false) {
+        if (next) {
+            manual = added + manual
+            indices = indices.toMutableList().apply { addAll(indexOf(active) + 1, added) }
+            return
+        }
         manual = manual + added
         val slot = if (live) indices.indexOf(active) + 1 + manual.size - added.size else indices.size
         indices = indices.toMutableList().apply { addAll(slot.coerceIn(0, size), added) }
@@ -136,7 +141,7 @@ internal class PlaybackOrder {
             val branch = this.branch
             val seen = discarded.toHashSet()
             fun alternative(id: Int) = !sameSong(active, id) && (branch == null || !sameSong(branch, id))
-            val target = manual.firstOrNull(::alternative)
+            val target = manual.firstOrNull()
                 ?: pool.filter { it !in seen && alternative(it) }.randomOrNull()
                 ?: pool.filter(::alternative).randomOrNull()
                 ?: (if (branch != null) indices.filter(::alternative).randomOrNull() else null)

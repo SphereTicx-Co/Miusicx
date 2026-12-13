@@ -338,7 +338,7 @@ class PlaylistDetail extends StatelessWidget {
             if (onSearch != null)
               IconButton(
                 tooltip: 'Buscar música',
-                onPressed: onSearch,
+                onPressed: () => playback.browseTracks!(playable, {}),
                 icon: const Icon(LucideIcons.search),
               ),
             _PlaylistMenu(
@@ -366,7 +366,9 @@ class PlaylistDetail extends StatelessWidget {
           child: list == null
               ? const Center(child: Text('Esta lista ya no existe.'))
               : InfernoWidth(
-                  child: CustomScrollView(
+                  child: CollectionScrollView(
+                    tracks: playable,
+                    playback: playback,
                     slivers: [
                       SliverToBoxAdapter(
                         child: CollectionHeader(
@@ -386,9 +388,7 @@ class PlaylistDetail extends StatelessWidget {
                           actions: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              CollectionPlayButtons(
-                                primaryLabel: 'Reproducir',
-                                paired: true,
+                              CollectionPlayButton(
                                 tracks: playable,
                                 playback: playback,
                               ),
@@ -431,6 +431,8 @@ class PlaylistDetail extends StatelessWidget {
                             final trackId = list.trackIds[index];
                             final track = available[trackId];
                             return LibraryTrackTile(
+                              scope: playable,
+                              player: playback,
                               key: ValueKey(trackId),
                               track: track,
                               artwork: track == null

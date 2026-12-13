@@ -24,8 +24,7 @@ internal class SongFiles(private val app:Activity,messenger:BinaryMessenger){
             if (call.method == "online") {
                 out.success(runCatching {
                     val networks = app.getSystemService(android.net.ConnectivityManager::class.java)
-                    networks?.getNetworkCapabilities(networks.activeNetwork)
-                        ?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+                    networks?.let { it.activeNetwork != null }
                 }.getOrNull())
                 return@setMethodCallHandler
             }

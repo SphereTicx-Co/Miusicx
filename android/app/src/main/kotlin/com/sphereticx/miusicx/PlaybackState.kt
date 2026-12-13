@@ -68,7 +68,7 @@ internal sealed interface PlaybackCommand {
         val shuffled: Boolean? = null,
     ) : PlaybackCommand
     data class PlayQueued(val slot: Int, val queueRevision: Int) : PlaybackCommand
-    data class Append(val tracks: List<Map<String, String?>>) : PlaybackCommand
+    data class Append(val tracks: List<Map<String, String?>>, val next: Boolean = false) : PlaybackCommand
     data class Dynamic(val enabled: Boolean) : PlaybackCommand
     data object Refresh : PlaybackCommand
     data object ClearQueue : PlaybackCommand

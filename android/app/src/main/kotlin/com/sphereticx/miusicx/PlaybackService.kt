@@ -162,6 +162,13 @@ class PlaybackService : Service() {
 
     internal fun readQueue(callback: (Map<String, Any>) -> Unit) = engine.readQueue(callback)
 
+    internal fun setFavorites(ids: Set<String>, enabled: Boolean) {
+        libraryActivity.setFavorites(ids, enabled)
+        latest = latest.copy(favorite = latest.uri?.let(libraryActivity::isFavorite) ?: false,
+            activityRevision = latest.activityRevision + 1)
+        listeners.toList().forEach { it(latest) }
+    }
+
     internal fun setFavorite(uri: String?, enabled: Boolean) {
         val active = latest.uri ?: return
         if (active.toString() != uri || latest.favorite == enabled) return

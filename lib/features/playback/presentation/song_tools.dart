@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../app/theme/app_theme.dart';
 import '../../../app/theme/inferno_widgets.dart';
 import '../../playlists/presentation/playlist_controller.dart';
+import '../../library/domain/local_track.dart';
 import 'playback_controller.dart';
 import 'playback_cover.dart';
 import 'song_lookup.dart';
@@ -29,6 +30,22 @@ String _message(Object e) => e is PlatformException
     : e is StateError
     ? e.message
     : 'Operación no disponible en este dispositivo.';
+Future<void> shareTracks(List<LocalTrack> tracks) async {
+  final songs = [
+    for (final t in tracks)
+      {
+        'uri': t.uri.toString(),
+        'title': t.title,
+        'artist': t.artist,
+        'album': t.album,
+      },
+  ];
+  await _files.invokeMethod<void>('share', {
+    ...songs.first,
+    if (songs.length > 1) 'songs': songs,
+  });
+}
+
 Future<void> choosePlaylist(
   BuildContext context,
   PlaylistController lists,
@@ -330,8 +347,10 @@ class _EditorState extends State<_SongEditor> {
     try {
       if (!await task()) return;
       widget.player.invalidateSong();
-      await _player.invokeMethod('refreshTrack');
-      await widget.player.songAction!(widget.uri, 'refresh');
+      await Future.wait([
+        _player.invokeMethod<void>('refreshTrack'),
+        widget.player.songAction!(widget.uri, 'refresh'),
+      ]);
       if (mounted) Navigator.pop(context);
     } catch (e) {
       if (mounted) {
@@ -563,7 +582,7 @@ class _EditorState extends State<_SongEditor> {
                       padding: const EdgeInsets.all(10),
                       child: Text(
                         error!,
-                        style: TextStyle(
+                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                           color: Theme.of(context).colorScheme.error,
                         ),
                       ),

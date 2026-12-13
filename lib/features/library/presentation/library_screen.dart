@@ -1,6 +1,5 @@
-import 'dart:math' show max, min;
+import 'dart:math' show max;
 
-import 'package:flutter/rendering.dart' show SliverConstraints;
 import 'package:lucide_flutter/lucide_flutter.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -20,7 +19,10 @@ import '../../playback/presentation/song_tools.dart';
 import 'artist_screens.dart';
 import 'browse_library.dart';
 import 'collection_widgets.dart';
+import 'indexed_collection.dart';
+import '../domain/alphabet.dart';
 import 'library_search.dart';
+import 'track_results.dart';
 import 'library_controller.dart';
 import 'music_folders_screen.dart';
 
@@ -41,8 +43,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   LibraryScan? _coverSource;
   var _catalog = LibraryCatalog(const []);
   List<LocalTrack> get _songs => _catalog.tracks;
-  final _alphabetIndex = <String, int>{};
-  List<String> _letters = const [];
+  List<Section> _sections = const [];
   List<MusicAlbum>? _albums;
 
   void _syncLibrary() {
@@ -55,61 +56,16 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   void _indexLibrary(LibraryScan result) {
-    final ordered = [
-      for (final track in result.tracks)
-        (
-          track: track,
-          title: normalizeLibraryText(track.title?.trim() ?? 'Sin título'),
-        ),
-    ]..sort((a, b) => a.title.compareTo(b.title));
-    _alphabetIndex.clear();
-    for (var i = 0; i < ordered.length; i++) {
-      final title = ordered[i].title;
-      final first = title.isEmpty ? 0 : title.codeUnitAt(0);
-      final letter = first >= 97 && first <= 122 ? title[0].toUpperCase() : '#';
-      _alphabetIndex.putIfAbsent(letter, () => i);
-    }
-    _letters = _alphabetIndex.keys.toList()..sort();
-    _catalog = LibraryCatalog([for (final entry in ordered) entry.track]);
+    _catalog = LibraryCatalog(
+      alphabetical(result.tracks, (t) => t.title ?? 'Sin título'),
+    );
+    _sections = sectionsOf(
+      _songs.map((t) => alphabetKey(t.title ?? 'Sin título')),
+    );
     _albums = null;
   }
 
   final _homeScroll = ScrollController();
-  String? _pendingLetter;
-  double? _layoutSongsStart;
-
-  void _jumpToLetter(String letter, double rowHeight) {
-    if (_filter == _HomeFilter.alphabetic && _pendingLetter == null) {
-      _jumpSongs(letter, rowHeight);
-      return;
-    }
-    _pendingLetter = letter;
-    if (_filter != _HomeFilter.alphabetic) {
-      setState(() => _filter = _HomeFilter.alphabetic);
-    }
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || _pendingLetter != letter) return;
-      _pendingLetter = null;
-      if (_filter == _HomeFilter.alphabetic) _jumpSongs(letter, rowHeight);
-    });
-  }
-
-  void _jumpSongs(String letter, double rowHeight) {
-    final start = _layoutSongsStart;
-    final index = _alphabetIndex[letter];
-    if (start == null || index == null || !_homeScroll.hasClients) return;
-    final position = _homeScroll.position;
-    _homeScroll.jumpTo(
-      (start + index * rowHeight).clamp(0.0, position.maxScrollExtent),
-    );
-  }
-
-  Widget _markSongsStart(BuildContext context, SliverConstraints constraints) {
-    _layoutSongsStart = constraints.precedingScrollExtent;
-    return const SliverToBoxAdapter();
-  }
-
-  var _filter = _HomeFilter.all;
   int _lastActivityRevision = 0;
 
   void _onActivityChanged() {
@@ -196,6 +152,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       _live(
         () => LibrarySearch(
           catalog: _catalog,
+          library: _controller,
           albums: _albums ??= MusicAlbum.group(_songs),
           playlists: _playlists,
           playback: _playback,
@@ -223,6 +180,16 @@ class _LibraryScreenState extends State<LibraryScreen> {
   void initState() {
     super.initState();
     _controller.addListener(_syncLibrary);
+    _playback.browseTracks = (tracks, ids) => _push(
+      TrackResults(
+        tracks,
+        ids,
+        _controller,
+        _playback,
+        _playlists,
+        alphabetical: identical(tracks, _songs),
+      ),
+    );
     _playback.albumTargets = (uri) {
       final song = _songs.where((t) => t.uri.toString() == uri).firstOrNull;
       final key = song == null ? null : MusicAlbum.keyFor(song);
@@ -320,6 +287,25 @@ class _LibraryScreenState extends State<LibraryScreen> {
         appBar: AppBar(
           title: const InfernoWordmark(),
           actions: [
+            IconButton(
+              tooltip: 'Seleccionar',
+              icon: const Icon(LucideIcons.listChecks),
+              onPressed: result == null || _controller.busy || _songs.isEmpty
+                  ? null
+                  : () {
+                      _push(
+                        TrackResults(
+                          _songs,
+                          {},
+                          _controller,
+                          _playback,
+                          _playlists,
+                          alphabetical: true,
+                          selectionOnly: true,
+                        ),
+                      );
+                    },
+            ),
             IconButton(
               tooltip: 'Buscar música',
               onPressed: result == null || _controller.busy ? null : _search,
@@ -423,15 +409,6 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final tracks = _songs;
     final collections = _catalog.collections(_controller.activity.value);
     final recent = collections.recent;
-    final shown = switch (_filter) {
-      _HomeFilter.recent => recent,
-      _HomeFilter.mostPlayed => collections.popular,
-      _HomeFilter.all => result.tracks,
-      _HomeFilter.alphabetic => tracks,
-    };
-    final showIndex =
-        _filter == _HomeFilter.all || _filter == _HomeFilter.alphabetic;
-    final letters = showIndex ? _letters : const <String>[];
     final rowHeight =
         56.0 + max(0.0, MediaQuery.textScalerOf(context).scale(28) - 28);
     final incomplete = result.folders.any(
@@ -441,242 +418,70 @@ class _LibraryScreenState extends State<LibraryScreen> {
         error ??
         (incomplete ? 'Revisa el acceso a tus carpetas en Ajustes.' : null);
     return InfernoWidth(
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Expanded(
-            child: CustomScrollView(
-              key: const PageStorageKey('songs'),
-              controller: _homeScroll,
-              scrollCacheExtent: const ScrollCacheExtent.pixels(200),
-              slivers: [
-                SliverToBoxAdapter(
-                  child: CollectionHeader(
-                    title: 'Inicio',
-                    subtitle:
-                        '${songCount(tracks.length)} · ${folderCount(result.folders.length)}',
-                    actions: tracks.isEmpty
-                        ? null
-                        : CollectionPlayButtons(
-                            tracks: tracks,
-                            playback: _playback,
-                            primaryLabel: 'Reproducir',
-                            paired: true,
-                          ),
-                  ),
-                ),
-                if (warning != null)
-                  SliverToBoxAdapter(child: CollectionSection(title: warning)),
-                if (recent.isNotEmpty) ...[
-                  const SliverToBoxAdapter(
-                    child: CollectionSection(title: 'Escuchadas recientemente'),
-                  ),
-                  SliverToBoxAdapter(
-                    child: CollectionCoverStrip(
-                      tracks: recent.take(12).toList(),
-                      artwork: _artwork,
-                      emptyMessage: '',
-                      onPlay: (track) => _play(tracks, tracks.indexOf(track)),
-                    ),
-                  ),
-                ],
-                SliverToBoxAdapter(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: Inferno.gutter,
-                    ),
-                    child: SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: Row(
-                        spacing: 6,
-                        children: [
-                          for (final filter in _HomeFilter.values)
-                            ChoiceChip(
-                              selected: _filter == filter,
-                              showCheckmark: false,
-                              backgroundColor: Inferno.surface,
-                              selectedColor: Inferno.red,
-                              side: BorderSide.none,
-                              labelPadding: const EdgeInsets.symmetric(
-                                horizontal: 3,
-                              ),
-                              label: Text(filter.label),
-                              labelStyle: Theme.of(context).textTheme.labelSmall
-                                  ?.copyWith(
-                                    color: _filter == filter
-                                        ? Inferno.background
-                                        : Inferno.ink,
-                                  ),
-                              onSelected: (_) =>
-                                  setState(() => _filter = filter),
-                            ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-                SliverToBoxAdapter(
-                  child: CollectionSection(
-                    title: showIndex ? 'Todas las canciones' : _filter.label,
-                  ),
-                ),
-                if (shown.isEmpty)
-                  SliverToBoxAdapter(
-                    child: CollectionSection(
-                      title: tracks.isEmpty
-                          ? 'No se encontraron canciones en las carpetas seleccionadas.'
-                          : 'Aún no hay reproducciones registradas.',
-                    ),
-                  ),
-                if (letters.isNotEmpty)
-                  SliverLayoutBuilder(builder: _markSongsStart),
-                SliverPadding(
-                  padding: EdgeInsetsDirectional.only(
-                    start: Inferno.gutter,
-                    end: letters.isEmpty ? Inferno.gutter : 4,
-                    bottom: 12,
-                  ),
-                  sliver: SliverFixedExtentList.builder(
-                    itemExtent: rowHeight,
-                    itemCount: shown.length,
-                    itemBuilder: (context, i) {
-                      final track = shown[i];
-                      void play() => _play(shown, i);
-                      return LibraryTrackTile(
-                        key: ValueKey(track.id),
-                        track: track,
-                        artwork: _artwork.track(track.uri),
-                        onPlay: play,
-                        compact: true,
-                      );
-                    },
-                  ),
-                ),
-              ],
+      child: IndexedCollection(
+        storageKey: 'songs',
+        controller: _homeScroll,
+        sections: _sections,
+        shuffle: tracks.isEmpty
+            ? null
+            : () => shuffleCollection(_playback, tracks),
+        leading: [
+          SliverToBoxAdapter(
+            child: CollectionHeader(
+              title: 'Inicio',
+              subtitle:
+                  '${songCount(tracks.length)} · ${folderCount(result.folders.length)}',
+              actions: tracks.isEmpty
+                  ? null
+                  : CollectionPlayButton(tracks: tracks, playback: _playback),
             ),
           ),
-          if (letters.isNotEmpty)
-            SizedBox(
-              width: 36,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 6),
-                child: LayoutBuilder(
-                  builder: (context, constraints) => Center(
-                    child: _SongAlphabet(
-                      letters: letters,
-                      extent: min(22.0, constraints.maxHeight / letters.length),
-                      onLetter: (letter) => _jumpToLetter(letter, rowHeight),
-                    ),
-                  ),
-                ),
+          if (warning != null)
+            SliverToBoxAdapter(child: CollectionSection(title: warning)),
+          if (recent.isNotEmpty) ...[
+            const SliverToBoxAdapter(
+              child: CollectionSection(title: 'Escuchadas recientemente'),
+            ),
+            SliverToBoxAdapter(
+              child: CollectionCoverStrip(
+                tracks: recent.take(12).toList(),
+                artwork: _artwork,
+                emptyMessage: '',
+                onPlay: (track) => _play(tracks, tracks.indexOf(track)),
+              ),
+            ),
+          ],
+          const SliverToBoxAdapter(
+            child: CollectionSection(title: 'Todas las canciones'),
+          ),
+          if (tracks.isEmpty)
+            const SliverToBoxAdapter(
+              child: CollectionSection(
+                title: 'No se encontraron canciones en las carpetas seleccionadas.',
               ),
             ),
         ],
-      ),
-    );
-  }
-}
-
-class _SongAlphabet extends StatefulWidget {
-  const _SongAlphabet({
-    required this.letters,
-    required this.extent,
-    required this.onLetter,
-  });
-
-  final List<String> letters;
-  final double extent;
-  final ValueChanged<String> onLetter;
-
-  @override
-  State<_SongAlphabet> createState() => _SongAlphabetState();
-}
-
-class _SongAlphabetState extends State<_SongAlphabet> {
-  String? _active;
-  int? _pointer;
-  double _origin = 0;
-  double _extent = 0;
-
-  void _select(PointerEvent event) {
-    final index = ((event.position.dy - _origin) / _extent).floor().clamp(
-      0,
-      widget.letters.length - 1,
-    );
-    final letter = widget.letters[index];
-    if (letter == _active) return;
-    setState(() => _active = letter);
-    widget.onLetter(letter);
-  }
-
-  void _end(PointerEvent event) {
-    if (event.pointer != _pointer) return;
-    setState(() {
-      _pointer = null;
-      _active = null;
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) => Listener(
-    behavior: HitTestBehavior.opaque,
-    onPointerDown: (event) {
-      if (_pointer != null) return;
-      _pointer = event.pointer;
-      _origin = event.position.dy - event.localPosition.dy;
-      _extent = widget.extent;
-      _select(event);
-    },
-    onPointerMove: (event) {
-      if (_pointer == event.pointer) _select(event);
-    },
-    onPointerUp: _end,
-    onPointerCancel: _end,
-    child: SizedBox(
-      width: 36,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          for (final letter in widget.letters)
-            Semantics(
-              button: true,
-              label: 'Ir a $letter',
-              onTap: () => widget.onLetter(letter),
-              excludeSemantics: true,
-              child: SizedBox(
-                height: widget.extent,
-                child: Center(
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Text(
-                      letter,
-                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                        fontSize: 12,
-                        height: 1,
-                        fontWeight: FontWeight.w600,
-                        color: _active == letter
-                            ? Inferno.orange
-                            : Inferno.muted,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
+        itemExtent: rowHeight,
+        itemCount: tracks.length,
+        itemBuilder: (context, i) {
+          final track = tracks[i];
+          void play() => _play(tracks, i);
+          return Padding(
+            padding: const EdgeInsets.only(left: Inferno.gutter, right: 4),
+            child: LibraryTrackTile(
+              scope: tracks,
+              player: _playback,
+              key: ValueKey(track.id),
+              track: track,
+              artwork: _artwork.track(track.uri),
+              onPlay: play,
+              compact: true,
             ),
-        ],
+          );
+        },
       ),
-    ),
-  );
-}
-
-enum _HomeFilter {
-  all('Todas'),
-  recent('Recientes'),
-  mostPlayed('Más escuchadas'),
-  alphabetic('A–Z');
-
-  const _HomeFilter(this.label);
-  final String label;
+    );
+  }
 }
 
 class _LibraryMessage extends StatelessWidget {

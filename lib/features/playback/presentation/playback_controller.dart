@@ -14,11 +14,14 @@ class PlaybackController extends ChangeNotifier {
   StreamSubscription<PlaybackState>? _subscription;
   Map<String, String> Function(String uri)? albumTargets;
   Future<void> Function(String uri, String action)? songAction;
+  int _artRevision = 0;
   void invalidateSong() {
+    if (_closed) return;
+    _artRevision++;
     _requestedArtwork = null;
     _artwork = null;
     _fullArtwork = null;
-    notifyListeners();
+    _publish();
   }
 
   PlaybackState _state = const PlaybackState();
@@ -45,6 +48,7 @@ class PlaybackController extends ChangeNotifier {
       state.repeat,
       state.shuffled,
       state.activityRevision,
+      state.favorite,
       artwork,
       error,
     );
@@ -74,26 +78,42 @@ class PlaybackController extends ChangeNotifier {
     }
   }
 
-  Future<void> _attach() async {
-    if (_subscription != null) return;
+  Future<void>? _connecting;
+  Future<void> _attach() {
+    if (_closed || _subscription != null) return Future.value();
+    return _connecting ??= _connectStream().whenComplete(() {
+      _connecting = null;
+    });
+  }
+
+  Future<void> _connectStream() async {
     await _engine.connect();
     if (_closed || _subscription != null) return;
-    _subscription = _engine.states.listen((state) {
-      if (_closed) return;
-      if (state.trackUri != _state.trackUri) {
-        _artwork = null;
-        _requestedArtwork = null;
-        _fullArtwork = null;
-      }
-      _state = state;
-      _commandError = null;
-      final uri = state.trackUri;
-      if (state.artworkAvailable && uri != null && uri != _requestedArtwork) {
-        _requestedArtwork = uri;
-        unawaited(_loadArtwork(uri));
-      }
-      _publish();
-    }, onError: (Object _) => _showConnectionError());
+    _subscription = _engine.states.listen(
+      (state) {
+        if (_closed) return;
+        if (state.trackUri != _state.trackUri ||
+            (_state.artworkAvailable && !state.artworkAvailable)) {
+          _artRevision++;
+          _artwork = null;
+          _requestedArtwork = null;
+          _fullArtwork = null;
+        }
+        _state = state;
+        _commandError = null;
+        final uri = state.trackUri;
+        if (state.artworkAvailable && uri != null && uri != _requestedArtwork) {
+          _requestedArtwork = uri;
+          unawaited(_loadArtwork(uri));
+        }
+        _publish();
+      },
+      onError: (Object _) => _showConnectionError(),
+      onDone: () {
+        _subscription = null;
+        if (!_closed) _showConnectionError();
+      },
+    );
   }
 
   Future<void> playQueue(
@@ -105,10 +125,17 @@ class PlaybackController extends ChangeNotifier {
     if (!_closed) await _engine.playQueue(tracks, index, shuffled: shuffled);
   });
 
-  Future<void> append(List<LocalTrack> tracks) => _run(() async {
+  void Function(List<LocalTrack>, Set<String>)? browseTracks;
+  Future<void> favorites(List<String> ids, bool enabled) async {
     await _attach();
-    if (!_closed) await _engine.append(tracks);
-  });
+    if (!_closed) await _engine.favorites(ids, enabled);
+  }
+
+  Future<void> append(List<LocalTrack> tracks, {bool next = false}) =>
+      _run(() async {
+        await _attach();
+        if (!_closed) await _engine.append(tracks, next: next);
+      });
 
   Future<void> toggle() =>
       _run(state.canPause ? _engine.pause : _engine.resume);
@@ -159,7 +186,9 @@ class PlaybackController extends ChangeNotifier {
 
   Future<void> _loadArtwork(String uri) async {
     try {
+      final revision = _artRevision;
       final artwork = await _engine.artwork(uri);
+      if (revision != _artRevision) return;
       if (_closed || _state.trackUri != uri || artwork == null) return;
       _artwork = artwork;
       _publish();

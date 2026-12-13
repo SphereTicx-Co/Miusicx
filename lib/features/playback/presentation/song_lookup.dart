@@ -106,10 +106,7 @@ class _LookupState extends State<SongLookup> {
       }
       final failure = await loadCovers(job, rows);
       if (!mounted || client != job) return;
-      if ((failure != null || job.primaryFailure != null) &&
-          results!.isEmpty &&
-          !commons &&
-          failure != LookupFailure.offline) {
+      if (results!.isEmpty && !commons && failure != LookupFailure.offline) {
         if (failure != null) {
           setState(() => notice = 'Cover Art Archive · ${failure.message}');
         }
@@ -171,7 +168,10 @@ class _LookupState extends State<SongLookup> {
           if (reason == LookupFailure.missing) continue;
           failure ??= reason;
           if (reason == LookupFailure.limited ||
+              reason == LookupFailure.busy ||
               reason == LookupFailure.offline ||
+              reason == LookupFailure.dns ||
+              reason == LookupFailure.tls ||
               reason == LookupFailure.timeout ||
               reason == LookupFailure.unavailable) {
             halted = true;

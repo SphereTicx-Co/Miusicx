@@ -89,7 +89,7 @@ internal class ArtistPortraitChannel(context: Context, messenger: BinaryMessenge
                 val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
                 if (bounds.outWidth !in 1..1024 || bounds.outHeight !in 1..4096) {
-                    return writeMiss(cached, now)
+                    throw IOException("Invalid portrait dimensions")
                 }
             }
             cache(cached, JSONObject().put("credit", info.credit).put("license", info.license)
@@ -227,7 +227,7 @@ internal class ArtistPortraitChannel(context: Context, messenger: BinaryMessenge
     private fun online(): Boolean {
         if (closed || !downloadsEnabled() || Thread.currentThread().isInterrupted) return false
         return connectivity?.getNetworkCapabilities(connectivity.activeNetwork)
-            ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+            ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
     }
 
     private fun download(value: String, limit: Int, hosts: Set<String>): ByteArray {
@@ -240,7 +240,7 @@ internal class ArtistPortraitChannel(context: Context, messenger: BinaryMessenge
             instanceFollowRedirects = false
             connectTimeout = 3500
             readTimeout = 3500
-            setRequestProperty("User-Agent", "Miusicx/0.2 (https://github.com/SphereTicx-Co/Miusicx)")
+            setRequestProperty("User-Agent", "Miusicx/0.4.2 (https://github.com/SphereTicx-Co/Miusicx)")
         }
         try {
             if (connection.responseCode != 200 || connection.contentLength > limit) {

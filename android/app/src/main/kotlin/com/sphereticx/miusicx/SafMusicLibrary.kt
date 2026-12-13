@@ -66,7 +66,8 @@ internal class SafMusicLibrary(
             }
             mapOf("uri" to selected, "name" to name, "status" to status)
         }
-        metadata.retain(tracks.keys)
+        // A temporary permission/provider failure must not evict a whole folder.
+        if (folders.all { it["status"] == "ready" }) metadata.retain(tracks.keys)
         availableIds = tracks.keys.toHashSet()
         val activity = runCatching { LibraryActivityStore.of(context).scanSnapshot(availableIds) }.getOrNull()
         return mapOf(

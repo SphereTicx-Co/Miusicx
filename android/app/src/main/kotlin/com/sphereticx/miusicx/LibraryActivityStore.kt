@@ -64,9 +64,12 @@ internal class LibraryActivityStore private constructor(context: Context) :
     fun isFavorite(uri: Uri): Boolean = key(uri) in favoriteIds()
 
     fun setFavorite(uri: Uri, enabled: Boolean) {
-        val id = key(uri)
+        setFavorites(setOf(key(uri)), enabled)
+    }
+
+    fun setFavorites(changes: Set<String>, enabled: Boolean) {
         val ids = favoriteIds()
-        favorites.edit().putStringSet("tracks", if (enabled) ids + id else ids - id).apply()
+        favorites.edit().putStringSet("tracks", if (enabled) ids + changes else ids - changes).apply()
     }
 
     fun snapshot(ids: Set<String>): Map<String, Any> =

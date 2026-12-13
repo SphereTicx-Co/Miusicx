@@ -12,7 +12,8 @@ Reproductor de música local de **SphereTicx** para Android. Organiza y escucha 
 
 ## Características
 
-- Biblioteca local por géneros, álbumes, artistas y carpetas con subcarpetas, con búsqueda local, filtros por tipo y navegación alfabética A–Z.
+- Biblioteca local por géneros, álbumes, artistas y carpetas con subcarpetas, con búsqueda local, filtros combinables por género, carpeta, año, duración, incorporación, favoritas y playlist, y navegación alfabética A–Z.
+- Selección múltiple con pulsación larga, arrastre o teclado para reproducir, encolar, reproducir a continuación, añadir a una lista, marcar favoritas o compartir varias canciones.
 - Reproducción en segundo plano con controles en la notificación y la pantalla de bloqueo.
 - Cola, repetición y restauración de la sesión. El aleatorio dinámico guarda el historial y vuelve a elegir al avanzar tras retroceder. En Ajustes puedes elegir el modo clásico para mantener el orden mezclado.
 - Reproducción por carpeta con opción de incluir subcarpetas. Puedes añadir canciones y colecciones a la cola o a una playlist.

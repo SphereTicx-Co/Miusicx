@@ -419,7 +419,16 @@ class _LibraryTracks extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: Text(title)),
+    appBar: AppBar(
+      title: Text(title),
+      actions: [
+        IconButton(
+          tooltip: 'Buscar y filtrar',
+          icon: const Icon(LucideIcons.search),
+          onPressed: () => playback.browseTracks!(songs(), {}),
+        ),
+      ],
+    ),
     bottomNavigationBar: SafeArea(
       top: false,
       child: MiniPlayer(controller: playback),
@@ -435,12 +444,14 @@ class _LibraryTracks extends StatelessWidget {
                 child: Text('Aún no hay canciones en esta colección.'),
               );
             }
-            return CustomScrollView(
+            return CollectionScrollView(
+              tracks: tracks,
+              playback: playback,
               slivers: [
                 SliverToBoxAdapter(
                   child: CollectionHeader(
                     title: songCount(tracks.length),
-                    actions: CollectionPlayButtons(
+                    actions: CollectionPlayButton(
                       tracks: tracks,
                       playback: playback,
                     ),
@@ -455,6 +466,8 @@ class _LibraryTracks extends StatelessWidget {
                     itemBuilder: (context, i) {
                       final track = tracks[i];
                       return LibraryTrackTile(
+                        scope: tracks,
+                        player: playback,
                         key: ValueKey(track.id),
                         track: track,
                         artwork: playback.libraryArtwork.track(track.uri),

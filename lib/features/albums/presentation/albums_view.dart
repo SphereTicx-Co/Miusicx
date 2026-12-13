@@ -304,7 +304,14 @@ class AlbumDetail extends StatelessWidget {
         if (onSearch != null)
           IconButton(
             tooltip: 'Buscar música',
-            onPressed: onSearch,
+            onPressed: () => playback.browseTracks!(
+              MusicAlbum.find(
+                    keyValue,
+                    library.result?.tracks ?? const [],
+                  )?.tracks ??
+                  const [],
+              {},
+            ),
             icon: const Icon(LucideIcons.search),
           ),
       ],
@@ -333,7 +340,9 @@ class AlbumDetail extends StatelessWidget {
           }
           final tracks = album.tracks;
           return InfernoWidth(
-            child: CustomScrollView(
+            child: CollectionScrollView(
+              tracks: tracks,
+              playback: playback,
               slivers: [
                 SliverToBoxAdapter(
                   child: CollectionHeader(
@@ -352,9 +361,7 @@ class AlbumDetail extends StatelessWidget {
                       size: 174,
                       radius: 15,
                     ),
-                    actions: CollectionPlayButtons(
-                      primaryLabel: 'Reproducir',
-                      paired: true,
+                    actions: CollectionPlayButton(
                       tracks: tracks,
                       playback: playback,
                     ),
@@ -370,6 +377,8 @@ class AlbumDetail extends StatelessWidget {
                     itemBuilder: (context, index) {
                       final track = tracks[index];
                       return LibraryTrackTile(
+                        scope: tracks,
+                        player: playback,
                         key: ValueKey(track.id),
                         track: track,
                         number: track.trackNumber ?? index + 1,

@@ -43,7 +43,10 @@ internal class LibraryTagCache(context: Context) {
                     ),
                 )
             }
-        }.onFailure { entries.clear() }
+        }.onFailure { error ->
+            entries.clear()
+            if (error !is java.io.FileNotFoundException) android.util.Log.w("Miusicx", "Tag index unreadable: ${error.javaClass.simpleName}")
+        }
     }
 
     fun retain(ids: Set<String>) {
@@ -67,7 +70,7 @@ internal class LibraryTagCache(context: Context) {
                 file.failWrite(stream)
                 throw error
             }
-        }
+        }.onFailure { android.util.Log.w("Miusicx", "Tag index write failed: ${it.javaClass.simpleName}") }
     }
 
     private companion object {

@@ -38,14 +38,31 @@ internal object SongShare {
 
     fun prepare(c: Context, uri: Uri, call: MethodCall): Intent {
         clean(c)
+        val songs = call.argument<List<Map<String,String?>>>("songs")
+        if (!songs.isNullOrEmpty()) {
+            val streams = ArrayList<Uri>()
+            for (song in songs) {
+                val source = Uri.parse(requireNotNull(song["uri"]))
+                val tags = song.mapNotNull { (key,value) ->
+                    if (key in listOf("title","artist","album") && !value.isNullOrBlank()) key to value else null
+                }.toMap()
+                streams.add(sharedUri(c, source, tags, c.contentResolver.getType(source) ?: "audio/*"))
+            }
+            return Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                type = "audio/*"
+                putParcelableArrayListExtra(Intent.EXTRA_STREAM, streams)
+                clipData = ClipData.newRawUri("Miusicx", streams.first()).also { clip ->
+                    streams.drop(1).forEach { clip.addItem(ClipData.Item(it)) }
+                }
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+        }
         val type = c.contentResolver.getType(uri)?.takeIf { it.startsWith("audio/") } ?: "audio/*"
         val tags = listOf("title","artist","album").mapNotNull { key ->
             call.argument<String>(key)?.takeIf { it.isNotBlank() }?.let { key to it }
         }.toMap()
         val label = tags.values.joinToString(" · ")
-        val custom = SongFiles.cover(c,uri)
-        val stream = if (custom == null) uri else
-            try { copy(c,uri,custom,tags,type) } catch (_: IllegalArgumentException) { uri }
+        val stream = sharedUri(c,uri,tags,type)
         return Intent(Intent.ACTION_SEND).apply {
             this.type = if (stream == uri) type else c.contentResolver.getType(stream) ?: type
             putExtra(Intent.EXTRA_STREAM,stream)
@@ -55,6 +72,11 @@ internal object SongShare {
             clipData = ClipData.newRawUri(label,stream)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
+    }
+
+    private fun sharedUri(c: Context, uri: Uri, tags: Map<String,String>, type: String): Uri {
+        val custom = SongFiles.cover(c, uri) ?: return uri
+        return try { copy(c,uri,custom,tags,type) } catch (_: IllegalArgumentException) { uri }
     }
 
     private fun copy(c: Context, uri: Uri, custom: ByteArray, tags: Map<String,String>, type: String): Uri {

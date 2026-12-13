@@ -21,17 +21,18 @@ class MusicLookup {
   static final _client = HttpClient()
     ..connectionTimeout = const Duration(seconds: 7)
     ..maxConnectionsPerHost = 3
-    ..userAgent = 'Miusicx/0.3.5 (https://github.com/SphereTicx-Co/Miusicx)';
+    ..userAgent = 'Miusicx/0.4.2 (https://github.com/SphereTicx-Co/Miusicx)';
   static final _cache = <String, ({_Response data, int expires})>{};
   static final _jobs = <String, _Download>{};
   static int _bytes = 0;
+  static int _generation = 0;
   static void clear() {
+    _generation++;
     _cache.clear();
     _bytes = 0;
   }
 
   bool _closed = false;
-  bool _offline = false;
   String source = 'MusicBrainz · Cover Art Archive';
   LookupFailure? primaryFailure;
 
@@ -55,20 +56,14 @@ class MusicLookup {
       }
       _bytes -= hit.data.bytes.length;
     }
-    if (_offline) {
-      final saved = await _Download(url)._disk();
-      if (saved == null) throw LookupFailure.offline;
-      return saved;
-    }
     final job = _jobs.putIfAbsent(url, () => _Download(url));
     job.users.add(this);
     try {
       final data = await job.result;
       if (_closed) throw LookupFailure.cancelled;
       return data;
-    } on LookupFailure catch (failure) {
-      if (failure == LookupFailure.offline) _offline = true;
-      rethrow;
+    } finally {
+      job.users.remove(this);
     }
   }
 
@@ -107,9 +102,18 @@ class MusicLookup {
         ? text.split(' ').map(quote).join(' ')
         : fields.join(' AND ');
     try {
-      return await _query(
+      final found = await _query(
         Uri.https(_mb, '/ws/2/recording', {
           'query': lucene,
+          'fmt': 'json',
+          'limit': '16',
+        }),
+      );
+      if (found.isNotEmpty || title.isEmpty || album.isEmpty) return found;
+      // An incorrect album is common when correcting existing tags.
+      return await _query(
+        Uri.https(_mb, '/ws/2/recording', {
+          'query': fields.take(fields.length - 1).join(' AND '),
           'fmt': 'json',
           'limit': '16',
         }),
@@ -124,16 +128,14 @@ class MusicLookup {
         'limit': '16',
       });
       final cached = await _Download(legacy.toString())._disk();
-      if (cached != null && cached.rows!.isNotEmpty) {
+      if (!_closed && cached != null && cached.rows!.isNotEmpty) {
         source = 'MusicBrainz · Caché local';
         return cached.rows!;
       }
-      final terms = [
-        if (art && album.isNotEmpty) album else title,
-        artist,
-      ].where((s) => s.isNotEmpty).join(' ');
+      if (_closed) throw LookupFailure.cancelled;
+      final terms = art && album.isNotEmpty ? album : title;
       source = 'Wikidata';
-      return _wikidata(terms.isEmpty ? text : terms, art);
+      return _wikidata(terms.isEmpty ? text : terms, art, artist);
     }
   }
 
@@ -156,7 +158,7 @@ class MusicLookup {
   }
 
   // Batch entity and credit resolution. No requests per search result.
-  Future<LookupRows> _wikidata(String text, bool art) async {
+  Future<LookupRows> _wikidata(String text, bool art, String artistHint) async {
     Future<LookupRows> api(Map<String, String> params) => _query(
       Uri.https(_wiki, '/w/api.php', {
         'format': 'json',
@@ -208,9 +210,20 @@ class MusicLookup {
           .toSet();
       if (artists.isEmpty) continue;
       // A musical work may list unrelated cover performers, not a single collaboration.
+      final hint = artistHint.trim().toLowerCase();
+      if (hint.isNotEmpty &&
+          !artists.any(
+            (name) =>
+                hint.contains(name.toLowerCase()) ||
+                name.toLowerCase().contains(hint),
+          )) {
+        continue;
+      }
       final work = item['song'] == 'work';
       final matches = artists.where(
-        (name) => text.toLowerCase().contains(name.toLowerCase()),
+        (name) => (hint.isEmpty ? text.toLowerCase() : hint).contains(
+          name.toLowerCase(),
+        ),
       );
       final artist = work && artists.length > 1
           ? (matches.firstOrNull ?? '')
@@ -232,6 +245,7 @@ class MusicLookup {
 
 class _Download {
   _Download(this.url);
+  final generation = MusicLookup._generation;
   final String url;
   final users = <MusicLookup>{};
   static final _slots = <String, Future<void>>{};
@@ -291,7 +305,9 @@ class _Download {
         throw LookupFailure.invalid;
       }
       final data = await _validate(Uint8List.sublistView(stored, 8));
-      MusicLookup._remember(url, data, expiry);
+      if (!stopped && generation == MusicLookup._generation) {
+        MusicLookup._remember(url, data, expiry);
+      }
       return data;
     } catch (_) {
       debugPrint('Miusicx.lookup host=${uri.host} stage=cache invalid');
@@ -373,6 +389,7 @@ class _Download {
 
   Future<_Response> _read() async {
     var target = uri;
+    var retried = false;
     var ttl = api ? 86400 : 604800;
     for (var i = 0; i < 6 && !stopped; i++) {
       final host = target.host;
@@ -385,6 +402,7 @@ class _Download {
                       _archive,
                       'archive.org',
                       'upload.wikimedia.org',
+                      'thumb.wikimedia.org',
                     }.contains(host) ||
                     host.endsWith('.archive.org'))) {
         throw LookupFailure.invalid;
@@ -437,12 +455,20 @@ class _Download {
       if (code != 200) {
         final failure = switch (code) {
           429 => LookupFailure.limited,
-          503 when host == _archive => LookupFailure.limited,
+          503 => LookupFailure.busy,
           408 || 504 => LookupFailure.timeout,
           404 when !api => LookupFailure.missing,
           400 || 422 => LookupFailure.invalid,
           _ => LookupFailure.unavailable,
         };
+        if (!retried &&
+            (code == 502 || code == 504) &&
+            response.headers.value('retry-after') == null) {
+          retried = true;
+          await response.drain<void>();
+          await Future<void>.delayed(const Duration(milliseconds: 500));
+          continue;
+        }
         if (code == 429 || code == 503) {
           final value = response.headers.value('retry-after') ?? '';
           var delay = int.tryParse(value);
@@ -480,7 +506,7 @@ class _Download {
       stage = 'validate';
       final validated = await _validate(data.takeBytes());
       if (stopped) throw LookupFailure.cancelled;
-      if (ttl > 0) {
+      if (ttl > 0 && generation == MusicLookup._generation) {
         final expiry = DateTime.now().millisecondsSinceEpoch + ttl * 1000;
         MusicLookup._remember(url, validated, expiry);
         unawaited(

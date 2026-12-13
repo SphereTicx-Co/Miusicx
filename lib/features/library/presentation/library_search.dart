@@ -15,35 +15,17 @@ import '../../playlists/presentation/playlist_controller.dart';
 import '../domain/library_catalog.dart';
 import '../domain/local_track.dart';
 import 'artist_cover.dart';
+import 'track_filters.dart';
+import 'library_controller.dart';
 import 'collection_widgets.dart';
 
-const _accented = 'áéíóúüñàèìòùäëïöâêîôû';
-final _accentPattern = RegExp('[$_accented]');
 final _querySpaces = RegExp(r'\s+');
-
-String normalizeLibraryText(String text) {
-  const plain = 'aeiouunaeiouaeioaeiou';
-  return text.toLowerCase().replaceAllMapped(
-    _accentPattern,
-    (match) => plain[_accented.indexOf(match[0]!)],
-  );
-}
-
-enum _SearchFilter {
-  all('Todas'),
-  songs('Canciones'),
-  albums('Álbumes'),
-  artists('Artistas'),
-  lists('Listas');
-
-  const _SearchFilter(this.label);
-  final String label;
-}
 
 class LibrarySearch extends StatefulWidget {
   const LibrarySearch({
     super.key,
     required this.catalog,
+    required this.library,
     required this.albums,
     required this.playlists,
     required this.playback,
@@ -55,6 +37,7 @@ class LibrarySearch extends StatefulWidget {
   });
 
   final LibraryCatalog catalog;
+  final LibraryController library;
   final List<MusicAlbum> albums;
   final PlaylistController playlists;
   final PlaybackController playback;
@@ -69,10 +52,47 @@ class LibrarySearch extends StatefulWidget {
 }
 
 class _LibrarySearchState extends State<LibrarySearch> {
+  final _criteria = TrackFilters();
+  TrackIndex? _indexData;
+  int _revision = 0;
+  bool _loading = false;
+  Future<void> _openFilters() async {
+    _focus.unfocus();
+    _applyQuery();
+    if (_indexData == null) {
+      setState(() => _loading = true);
+      try {
+        while (mounted) {
+          final revision = _revision;
+          final data = await buildTrackIndex(
+            widget.catalog.tracks,
+            widget.library,
+            widget.playlists,
+          );
+          if (!mounted) return;
+          if (revision == _revision) {
+            _indexData = data;
+            break;
+          }
+        }
+      } finally {
+        if (mounted) setState(() => _loading = false);
+      }
+    }
+    if (!mounted) return;
+    await _criteria.show(context, _indexData!, _filtersChanged, search: true);
+  }
+
+  void _filtersChanged() {
+    if (!mounted) return;
+    _resetScroll();
+    setState(_updateSongs);
+  }
+
   final _input = TextEditingController();
   final _focus = FocusNode();
   final _scroll = ScrollController();
-  var _filter = _SearchFilter.all;
+  List<LocalTrack> _songsShown = const [];
   late final _songs = _index(
     widget.catalog.tracks,
     (track) => [track.title, track.artist, track.album].nonNulls.join(' '),
@@ -120,10 +140,35 @@ class _LibrarySearchState extends State<LibrarySearch> {
   void initState() {
     super.initState();
     widget.playlists.addListener(_listsChanged);
+    widget.library.activity.addListener(_activityChanged);
     _match('');
   }
 
-  void _listsChanged() => setState(() => _match(_term));
+  void _activityChanged() {
+    if (_criteria.order != SongOrder.all || _criteria.active.isNotEmpty) {
+      setState(_updateSongs);
+    }
+  }
+
+  void _listsChanged() {
+    _revision++;
+    setState(() => _match(_term));
+    if (_indexData != null) {
+      final revision = _revision;
+      buildTrackIndex(
+        widget.catalog.tracks,
+        widget.library,
+        widget.playlists,
+      ).then((data) {
+        if (mounted && revision == _revision) {
+          setState(() {
+            _indexData = data;
+            _updateSongs();
+          });
+        }
+      });
+    }
+  }
 
   void _applyQuery() {
     _debounce?.cancel();
@@ -149,6 +194,7 @@ class _LibrarySearchState extends State<LibrarySearch> {
       _matchedAlbums = widget.albums;
       _matchedArtists = widget.catalog.artists;
       _matchedLists = source;
+      _updateSongs();
       return;
     }
     final terms = normalized.split(_querySpaces);
@@ -160,7 +206,42 @@ class _LibrarySearchState extends State<LibrarySearch> {
     _matchedAlbums = find(_albums);
     _matchedArtists = find(_artists);
     _matchedLists = find(_lists);
+    _updateSongs();
   }
+
+  void _updateSongs() {
+    if (!_criteria.shows(SearchType.songs) || _matchedSongs.isEmpty) {
+      _songsShown = const [];
+      return;
+    }
+    final activity = widget.library.activity.value;
+    final collections = widget.catalog.collections(activity);
+    final source = switch (_criteria.order) {
+      SongOrder.all => _matchedSongs,
+      SongOrder.recent => collections.recent,
+      SongOrder.popular => collections.popular,
+    };
+    final matches = _criteria.active.isEmpty
+        ? null
+        : _criteria.matcher(_indexData!, activity.favorites);
+    final restrict = _criteria.order != SongOrder.all && _term.isNotEmpty
+        ? _matchedSongs.toSet()
+        : null;
+    if (matches == null && restrict == null) {
+      _songsShown = source;
+      return;
+    }
+    _songsShown = [
+      for (final t in source)
+        if ((restrict == null || restrict.contains(t)) &&
+            (matches == null || matches(_positions[t.id]!, t)))
+          t,
+    ];
+  }
+
+  late final _positions = {
+    for (final (i, t) in widget.catalog.tracks.indexed) t.id: i,
+  };
 
   void _resetScroll() {
     if (_scroll.hasClients) _scroll.jumpTo(0);
@@ -169,6 +250,7 @@ class _LibrarySearchState extends State<LibrarySearch> {
   @override
   void dispose() {
     _debounce?.cancel();
+    widget.library.activity.removeListener(_activityChanged);
     widget.playlists.removeListener(_listsChanged);
     _input.dispose();
     _focus.dispose();
@@ -179,18 +261,16 @@ class _LibrarySearchState extends State<LibrarySearch> {
   @override
   Widget build(BuildContext context) {
     final query = _term;
-    bool shows(_SearchFilter filter) =>
-        _filter == _SearchFilter.all || _filter == filter;
-    final songs = shows(_SearchFilter.songs)
-        ? _matchedSongs
-        : const <LocalTrack>[];
-    final albums = shows(_SearchFilter.albums)
+    final shows = _criteria.shows;
+    final songs = _songsShown;
+    final ranked = _criteria.order != SongOrder.all;
+    final albums = shows(SearchType.albums)
         ? _matchedAlbums
         : const <MusicAlbum>[];
-    final artists = shows(_SearchFilter.artists)
+    final artists = shows(SearchType.artists)
         ? _matchedArtists
         : const <LibraryArtist>[];
-    final lists = shows(_SearchFilter.lists)
+    final lists = shows(SearchType.lists)
         ? _matchedLists
         : const <LocalPlaylist>[];
     final count = songs.length + albums.length + artists.length + lists.length;
@@ -205,6 +285,8 @@ class _LibrarySearchState extends State<LibrarySearch> {
       return SizedBox(
         height: height,
         child: LibraryTrackTile(
+          scope: songs,
+          player: widget.playback,
           compact: true,
           track: track,
           artwork: artwork.track(track.uri),
@@ -269,6 +351,14 @@ class _LibrarySearchState extends State<LibrarySearch> {
         ),
         actions: [
           IconButton(
+            tooltip: 'Filtros',
+            icon: Icon(
+              LucideIcons.slidersHorizontal,
+              color: _criteria.isFiltered ? Inferno.red : null,
+            ),
+            onPressed: _loading ? null : _openFilters,
+          ),
+          IconButton(
             tooltip: 'Ajustes',
             onPressed: widget.onSettings,
             icon: const Icon(LucideIcons.settings, size: 20),
@@ -278,49 +368,20 @@ class _LibrarySearchState extends State<LibrarySearch> {
       bottomNavigationBar: widget.dock,
       body: SafeArea(
         child: InfernoWidth(
-          child: CustomScrollView(
+          child: CollectionScrollView(
+            tracks: ranked ? songs : const [],
+            playback: widget.playback,
             controller: _scroll,
             scrollCacheExtent: const ScrollCacheExtent.pixels(100),
             keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
             slivers: [
-              SliverToBoxAdapter(
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: Inferno.gutter,
-                    vertical: 4,
-                  ),
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    spacing: 8,
-                    children: [
-                      for (final filter in _SearchFilter.values)
-                        ChoiceChip(
-                          label: Text(filter.label),
-                          selected: _filter == filter,
-                          showCheckmark: false,
-                          shape: const StadiumBorder(),
-                          side: BorderSide.none,
-                          backgroundColor: Inferno.surface,
-                          selectedColor: Inferno.red,
-                          labelStyle: Theme.of(context).textTheme.labelMedium
-                              ?.copyWith(
-                                color: _filter == filter
-                                    ? Inferno.background
-                                    : Inferno.ink,
-                              ),
-                          onSelected: (_) {
-                            _filter = filter;
-                            _applyQuery();
-                          },
-                        ),
-                    ],
-                  ),
-                ),
-              ),
+              if (_loading)
+                const SliverToBoxAdapter(child: LinearProgressIndicator()),
               if (query.isEmpty &&
                   count == 0 &&
-                  !widget.playlists.busy &&
-                  widget.playlists.error == null)
+                  (!shows(SearchType.lists) ||
+                      (!widget.playlists.busy &&
+                          widget.playlists.error == null)))
                 const SliverToBoxAdapter(
                   child: CollectionSection(
                     title: 'No hay elementos en esta categoría.',
@@ -335,7 +396,7 @@ class _LibrarySearchState extends State<LibrarySearch> {
                         : '$count resultados encontrados',
                   ),
                 ),
-              if (shows(_SearchFilter.lists) &&
+              if (shows(SearchType.lists) &&
                   (widget.playlists.busy || widget.playlists.error != null))
                 SliverToBoxAdapter(
                   child: widget.playlists.busy
@@ -350,7 +411,23 @@ class _LibrarySearchState extends State<LibrarySearch> {
                           child: Text('${widget.playlists.error} Reintentar'),
                         ),
                 ),
-              _section('Canciones', preview, songTile),
+              if (ranked && songs.isNotEmpty)
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: Inferno.gutter,
+                    ),
+                    child: CollectionPlayButton(
+                      tracks: songs,
+                      playback: widget.playback,
+                    ),
+                  ),
+                ),
+              _section(
+                ranked ? _criteria.order.label : 'Canciones',
+                preview,
+                songTile,
+              ),
               if (albums.isNotEmpty) ...[
                 const SliverToBoxAdapter(
                   child: CollectionSection(title: 'Álbumes'),

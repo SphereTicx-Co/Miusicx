@@ -108,7 +108,7 @@ internal class LocalPlaybackEngine(
                             order.reset(queue.size, 0)
                             load(0, startWhenReady = false)
                         } else {
-                            order.append((start until queue.size).toList(), index)
+                            order.append((start until queue.size).toList(), index, command.next)
                             emit()
                         }
                     }
@@ -218,7 +218,7 @@ internal class LocalPlaybackEngine(
         active.setOnCompletionListener { completed ->
             if (player !== completed) return@setOnCompletionListener
             updatePlayer {
-                if (status == PlaybackStatus.PLAYING) confirmPlayback(completed.currentPosition)
+                if (status == PlaybackStatus.PLAYING && !seeking) confirmPlayback(completed.currentPosition)
                 val next = if (status == PlaybackStatus.PLAYING || resumeOnFocusGain) {
                     order.next(index, true, ::sameSong)
                 } else {
@@ -442,7 +442,6 @@ internal class LocalPlaybackEngine(
 
     private fun releasePlayer() {
         worker.removeCallbacks(ticker)
-        seeking = false
         autoplay = false
         val active = player
         if (active != null && status == PlaybackStatus.PLAYING && !seeking) {
@@ -451,6 +450,7 @@ internal class LocalPlaybackEngine(
         counted = false
         startedAt = null
         startedTrack = null
+        seeking = false
         player = null
         active?.release()
     }

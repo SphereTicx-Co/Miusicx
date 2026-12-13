@@ -10,6 +10,8 @@ import '../../playback/presentation/playback_controller.dart';
 import '../../playback/presentation/playback_cover.dart';
 import '../data/library_artwork.dart';
 import '../domain/local_track.dart';
+import 'selectable_track.dart';
+import 'indexed_collection.dart';
 
 String songCount(int count) => count == 1 ? '1 canción' : '$count canciones';
 String albumCount(int count) => count == 1 ? '1 álbum' : '$count álbumes';
@@ -114,65 +116,75 @@ class CollectionCover extends StatelessWidget {
   );
 }
 
-class CollectionPlayButtons extends StatelessWidget {
-  const CollectionPlayButtons({
+void shuffleCollection(PlaybackController playback, List<LocalTrack> tracks) {
+  if (tracks.isEmpty) return;
+  playback.playQueue(tracks, Random().nextInt(tracks.length), shuffled: true);
+}
+
+class CollectionScrollView extends StatelessWidget {
+  const CollectionScrollView({
     super.key,
     required this.tracks,
     required this.playback,
-    this.primaryLabel = 'Reproducir todo',
-    this.paired = false,
+    required this.slivers,
+    this.controller,
+    this.scrollCacheExtent,
+    this.keyboardDismissBehavior,
   });
-
   final List<LocalTrack> tracks;
   final PlaybackController playback;
-  final String primaryLabel;
-  final bool paired;
-
+  final List<Widget> slivers;
+  final ScrollController? controller;
+  final ScrollCacheExtent? scrollCacheExtent;
+  final ScrollViewKeyboardDismissBehavior? keyboardDismissBehavior;
   @override
-  Widget build(BuildContext context) {
-    const pairedStyle = ButtonStyle(
-      padding: WidgetStatePropertyAll(
-        EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+  Widget build(BuildContext context) => ShuffleOverlay(
+    action: tracks.isEmpty ? null : () => shuffleCollection(playback, tracks),
+    child: CustomScrollView(
+      controller: controller,
+      scrollCacheExtent: scrollCacheExtent,
+      keyboardDismissBehavior: keyboardDismissBehavior,
+      slivers: [
+        ...slivers,
+        if (tracks.isNotEmpty)
+          const SliverToBoxAdapter(child: SizedBox(height: 84)),
+      ],
+    ),
+  );
+}
+
+class CollectionPlayButton extends StatelessWidget {
+  const CollectionPlayButton({
+    super.key,
+    required this.tracks,
+    required this.playback,
+  });
+  final List<LocalTrack> tracks;
+  final PlaybackController playback;
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    width: double.infinity,
+    child: FilledButton.icon(
+      style: FilledButton.styleFrom(
+        minimumSize: const Size(0, 48),
+        shape: const StadiumBorder(),
+        textStyle: Theme.of(context).textTheme.titleMedium,
       ),
-      minimumSize: WidgetStatePropertyAll(Size(0, 48)),
-      shape: WidgetStatePropertyAll(StadiumBorder()),
-    );
-    final buttons = [
-      FilledButton.icon(
-        style: paired ? pairedStyle : null,
-        onPressed: tracks.isEmpty
-            ? null
-            : () => playback.playQueue(tracks, 0, shuffled: false),
-        icon: const Icon(LucideIcons.play, size: 18),
-        label: Text(primaryLabel),
-      ),
-      OutlinedButton.icon(
-        style: paired ? pairedStyle : null,
-        onPressed: tracks.isEmpty
-            ? null
-            : () => playback.playQueue(
-                tracks,
-                Random().nextInt(tracks.length),
-                shuffled: true,
-              ),
-        icon: const Icon(LucideIcons.shuffle, size: 18),
-        label: const Text('Aleatorio'),
-      ),
-    ];
-    final wrap = Wrap(spacing: 8, runSpacing: 8, children: buttons);
-    if (!paired) return wrap;
-    return IntrinsicHeight(
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        spacing: 10,
-        children: [for (final button in buttons) Expanded(child: button)],
-      ),
-    );
-  }
+      onPressed: tracks.isEmpty
+          ? null
+          : () => playback.playQueue(tracks, 0, shuffled: false),
+      icon: const Icon(LucideIcons.play, size: 20),
+      label: const Text('Reproducir'),
+    ),
+  );
 }
 
 class LibraryTrackTile extends StatelessWidget {
+  final List<LocalTrack>? scope;
+  final PlaybackController? player;
   const LibraryTrackTile({
+    this.scope,
+    this.player,
     super.key,
     required this.track,
     this.artwork,
@@ -193,6 +205,19 @@ class LibraryTrackTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final song = track;
+    final rows = scope;
+    final open = player?.browseTracks;
+    if (song == null || rows == null || open == null) return _content(context);
+    return SelectableTrack(
+      track: song,
+      tracks: rows,
+      select: (ids) => open(rows, ids),
+      child: _content(context),
+    );
+  }
+
+  Widget _content(BuildContext context) {
     final song = track;
     final duration = song?.duration;
     if (compact && song != null) {
@@ -244,7 +269,7 @@ class LibraryTrackTile extends StatelessWidget {
                 ),
                 if (menu != null || onPlay != null)
                   SizedBox(
-                    width: 44,
+                    width: 48,
                     child: menu ?? _trackMenu(context, song, onPlay!, artwork),
                   ),
               ],

@@ -66,14 +66,15 @@ internal class LocalPlaybackChannel(
                 }
                 return@setMethodCallHandler
             }
-            if (call.method == "favorite") {
+            if (call.method == "favorite" || call.method == "favorites") {
                 val uri = call.argument<String>("uri")
                 val enabled = call.argument<Boolean>("enabled") == true
                 whenReady { target ->
                     if (target == null) {
                         result.error("player_unavailable", null, null)
                     } else {
-                        target.setFavorite(uri, enabled)
+                        if (call.method == "favorites") target.setFavorites(call.argument<List<String>>("ids").orEmpty().toSet(), enabled)
+                        else target.setFavorite(uri, enabled)
                         result.success(null)
                     }
                 }
@@ -90,7 +91,7 @@ internal class LocalPlaybackChannel(
                     call.argument<Int>("slot") ?: -1,
                     call.argument<Int>("queueRevision") ?: -1,
                 )
-                "append" -> PlaybackCommand.Append(call.argument<List<Map<String, String?>>>("tracks").orEmpty())
+                "append" -> PlaybackCommand.Append(call.argument<List<Map<String, String?>>>("tracks").orEmpty(), call.argument<Boolean>("next") == true)
                 "setDynamic" -> PlaybackCommand.Dynamic(call.arguments as Boolean).also {
                     settings.edit().putBoolean("dynamic", it.enabled).apply()
                 }

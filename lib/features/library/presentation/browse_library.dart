@@ -216,12 +216,24 @@ class _BrowseLibraryState extends State<BrowseLibrary> {
             },
           ),
           title: Text(widget.folders ? 'Carpetas' : 'Géneros'),
-          actions: [if (songs.isNotEmpty) _menu(songs)],
+          actions: [
+            IconButton(
+              tooltip: 'Buscar y filtrar',
+              icon: const Icon(LucideIcons.search),
+              onPressed: () => widget.playback.browseTracks!(
+                index ? widget.catalog.tracks : songs,
+                {},
+              ),
+            ),
+            if (songs.isNotEmpty) _menu(songs),
+          ],
         ),
         bottomNavigationBar: widget.dock,
         body: SafeArea(
           child: InfernoWidth(
-            child: CustomScrollView(
+            child: CollectionScrollView(
+              tracks: songs,
+              playback: widget.playback,
               key: PageStorageKey(jsonEncode(path)),
               slivers: [
                 if (index)
@@ -250,7 +262,7 @@ class _BrowseLibraryState extends State<BrowseLibrary> {
                               onChanged: (v) => setState(() => recursive = v),
                             ),
                           if (songs.isNotEmpty)
-                            CollectionPlayButtons(
+                            CollectionPlayButton(
                               tracks: songs,
                               playback: widget.playback,
                             ),
@@ -290,6 +302,8 @@ class _BrowseLibraryState extends State<BrowseLibrary> {
                         itemBuilder: (_, i) {
                           final song = songs[i];
                           return LibraryTrackTile(
+                            scope: songs,
+                            player: widget.playback,
                             key: ValueKey(song.id),
                             track: song,
                             artwork: widget.playback.libraryArtwork.track(

@@ -4,6 +4,41 @@ Historial de versiones públicas de Miusicx. El formato sigue [Keep a Changelog]
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-12
+
+### Added
+
+- Filtros de canciones por género, carpeta (directa o con subcarpetas), año, duración, incorporación, favoritas y playlist. Los criterios de un mismo grupo se suman y los de grupos distintos se combinan, con búsqueda de criterios y consulta contextual.
+- Selección múltiple en las listas de canciones con pulsación larga, arrastre y teclado (Ctrl, Shift y Ctrl+A). Las acciones por lote permiten reproducir, añadir a la cola, reproducir a continuación, añadir a una playlist, marcar o quitar favoritas y compartir varias canciones.
+- Secciones alfabéticas fijas (# y A–Z) con encabezados persistentes y barra de arrastre con la letra activa en Inicio, Artistas y resultados de búsqueda.
+- Panel de filtros compartido entre Buscar y los resultados de canciones, con el mismo índice de búsqueda reutilizado.
+- Reproducción aleatoria por contexto en álbumes, artistas, listas, carpetas, géneros, búsqueda y biblioteca, usando las pistas visibles y el motor existente.
+
+### Changed
+
+- Inicio retira la fila de filtros locales y usa el índice alfabético compartido; conserva el carrusel de escuchadas recientemente y abre la selección desde la barra principal.
+- Recientes y Más escuchadas usan el historial de reproducción. Restablecer los filtros conserva la consulta escrita y el cambio de tipo de contenido limpia los criterios de canción incompatibles.
+- Compartir admite varias canciones a la vez y las acciones de selección incluyen reproducir a continuación.
+- Las búsquedas de metadatos y portadas reintentan una vez los errores 502 y 504, informan del proveedor ocupado, distinguen fallos de DNS y TLS, prueban una consulta alternativa por título si el álbum no coincide y filtran los resultados por artista.
+
+### Fixed
+
+- La conexión con el motor de reproducción no duplica la suscripción y se recupera si el flujo se cierra. La portada ya no se mezcla al cambiar de pista durante un salto ni después de editar etiquetas.
+- Las favoritas por lote actualizan el estado del reproductor y la notificación, y el refresco tras editar una pista espera a ambos canales.
+- Las cachés de etiquetas, retratos y carátulas se protegen ante limpiezas y escaneos parciales. Las descargas descartadas no vuelven a la caché después de vaciarla.
+- Un fallo puntual de red en las búsquedas en línea ya no deja la sesión marcada como sin conexión.
+
+### Performance
+
+- La lista de canciones solo calcula los límites de sección de forma anticipada y virtualiza las filas; el índice se construye fuera del hilo principal y se reutiliza mientras no cambian las listas ni la actividad.
+- El filtrado se procesa en bloques para no bloquear el hilo principal en bibliotecas grandes.
+
+### Known Issues
+
+- La validación funcional y visual manual de esta entrega en Android queda pendiente.
+- El primer escaneo de bibliotecas grandes puede seguir siendo costoso, y los archivos sin fecha o tamaño fiables se releen en cada escaneo.
+- La lectura de letras LRC y el apagado programado siguen pendientes.
+
 ## [0.4.0] - 2026-12-12
 
 ### Added
@@ -99,6 +134,7 @@ Historial de versiones públicas de Miusicx. El formato sigue [Keep a Changelog]
 
 - El primer escaneo de bibliotecas grandes puede tardar.
 
+[0.4.2]: https://github.com/SphereTicx-Co/Miusicx/releases/tag/v0.4.2
 [0.4.0]: https://github.com/SphereTicx-Co/Miusicx/releases/tag/v0.4.0
 [0.3.5]: https://github.com/SphereTicx-Co/Miusicx/releases/tag/v0.3.5
 [0.3.0]: https://github.com/SphereTicx-Co/Miusicx/releases/tag/v0.3.0
