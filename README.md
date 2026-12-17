@@ -71,32 +71,6 @@ Miusicx está en desarrollo activo para Android. Las capturas muestran la interf
 
 Para contribuir, crea una copia del [repositorio](https://github.com/SphereTicx/Miusicx) en GitHub, trabaja en una rama y envía una solicitud de incorporación con una descripción del cambio y las pruebas realizadas.
 
-## Compilar desde el código fuente
-
-Necesitas Git, Flutter con Dart 3.14 o posterior de la serie 3, el SDK de Android y Java 17. Para ejecutar la aplicación, conecta un dispositivo con depuración USB o inicia un emulador.
-
-```sh
-git clone https://github.com/SphereTicx/Miusicx.git
-cd Miusicx
-flutter pub get
-flutter analyze
-flutter test
-flutter run
-```
-
-Para generar un APK de depuración, ejecuta `flutter build apk --debug`.
-
-<details>
-<summary>Compilación de distribución para ARM64</summary>
-
-Guarda la clave PKCS#12 fuera del repositorio y configura las variables de entorno `MIUSICX_RELEASE_STORE`, `MIUSICX_RELEASE_ALIAS` y `MIUSICX_RELEASE_PASSWORD`.
-
-```sh
-flutter build apk --release --target-platform android-arm64 --split-per-abi
-```
-
-</details>
-
 ## Desarrollo y marca
 
 [Bryan Jamir Fuentes Casallo](https://github.com/jfuentesdev-jpg) desarrolla Miusicx bajo la marca [SphereTicx](https://github.com/SphereTicx). Visita el [sitio oficial de SphereTicx](https://sphereticx.github.io/).
