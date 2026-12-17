@@ -1,58 +1,109 @@
 <p align="center">
-  <img src="assets/branding/miusicx_mark.webp" alt="Logotipo de Miusicx" width="96">
+  <img src="assets/readme/icono.webp" width="112" alt="Logotipo de Miusicx">
+</p>
+<h1 align="center">Miusicx</h1>
+<p align="center"><strong>Tu música. Tus reglas.</strong></p>
+
+<p align="center">
+  <a href="https://github.com/SphereTicx/Miusicx/releases/latest"><img src="https://img.shields.io/github/v/release/SphereTicx/Miusicx?label=versi%C3%B3n" alt="Última versión publicada"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/licencia-GPL--3.0--only-FF7849" alt="Licencia GPL-3.0-only"></a>
+  <img src="https://img.shields.io/badge/Android-7.0%2B-3DDC84" alt="Android 7.0 o posterior">
+  <a href="https://github.com/SphereTicx/Miusicx/releases"><img src="https://img.shields.io/github/downloads/SphereTicx/Miusicx/total?label=descargas" alt="Descargas totales en GitHub"></a>
+</p>
+<p align="center">
+  <strong><a href="https://github.com/SphereTicx/Miusicx/releases/latest">Descargar APK para Android</a></strong> ·
+  <a href="https://github.com/SphereTicx/Miusicx/releases">Todas las versiones</a>
 </p>
 
-# Miusicx
+Si tu música está repartida entre carpetas, **Miusicx** reúne tus canciones en una biblioteca que puedes escuchar, organizar y administrar sin depender de un catálogo en línea. Elige las carpetas de tu dispositivo y vuelve a tus discos favoritos incluso cuando estés sin cobertura.
 
-Reproductor de música local de **SphereTicx** para Android. Organiza y escucha tu biblioteca sin conexión desde las carpetas que autorices.
+## Miusicx en imágenes
 
-![Android 7.0 o posterior](https://img.shields.io/badge/Android-7.0%2B-3DDC84)
-![Flutter](https://img.shields.io/badge/Flutter-Dart-02569B)
-[![Licencia GPL v3](https://img.shields.io/badge/Licencia-GPL%20v3-blue)](LICENSE)
+<p align="center">
+  <img src="assets/readme/Inicio.jpeg" width="19%" alt="Inicio">
+  <img src="assets/readme/Reproductor%20Completo.jpeg" width="19%" alt="Reproductor completo">
+  <img src="assets/readme/Biblioteca.jpeg" width="19%" alt="Biblioteca">
+  <img src="assets/readme/Albumes.jpeg" width="19%" alt="Álbumes">
+  <img src="assets/readme/Listas.jpeg" width="19%" alt="Listas de reproducción">
+</p>
 
-## Características
+## ¿Por qué elegir Miusicx?
 
-- Biblioteca local por géneros, álbumes, artistas y carpetas con subcarpetas, con búsqueda local, filtros combinables por género, carpeta, año, duración, incorporación, favoritas y playlist, y navegación alfabética A–Z.
-- Selección múltiple con pulsación larga, arrastre o teclado para reproducir, encolar, reproducir a continuación, añadir a una lista, marcar favoritas o compartir varias canciones.
-- Reproducción en segundo plano con controles en la notificación y la pantalla de bloqueo.
-- Cola, repetición y restauración de la sesión. El aleatorio dinámico guarda el historial y vuelve a elegir al avanzar tras retroceder. En Ajustes puedes elegir el modo clásico para mantener el orden mezclado.
-- Reproducción por carpeta con opción de incluir subcarpetas. Puedes añadir canciones y colecciones a la cola o a una playlist.
-- Edición de etiquetas y carátulas dentro de Miusicx. Para escribir en un archivo compatible debes confirmar el original en el selector de Android.
-- Búsquedas opcionales de etiquetas y portadas que envían los términos de búsqueda a MusicBrainz, Wikidata o Wikimedia Commons. Las portadas también pueden proceder de Cover Art Archive. Puedes gestionar la caché en Ajustes.
-- Listas manuales, favoritos, historial de escuchas y canciones añadidas recientemente.
-- Carátulas incrustadas, minirreproductor e interfaz oscura Inferno.
-- Retratos opcionales de Wikimedia Commons, con collage de tus propias carátulas cuando no hay retrato. Si activas las descargas, solo se consulta el nombre del artista y el retrato guardado queda disponible sin conexión.
+- **Tu colección sigue en tus carpetas.** Puedes explorarla por artista o álbum sin reorganizar los archivos.
+- **Escucha sin interrupciones.** Sin anuncios, cuentas obligatorias ni suscripciones.
+- **Software libre y de código abierto.** Puedes estudiar cómo funciona, modificarlo y compartir tus cambios conforme a la licencia.
 
-## Descarga
+## Características principales
 
-La compilación oficial está disponible para **Android ARM64**. Descarga el APK desde [la última versión publicada](https://github.com/SphereTicx-Co/Miusicx/releases/latest).
+- **Reproducción y controles.** Pausa, avanza, repite o cambia de canción desde el minirreproductor, la notificación o la pantalla de bloqueo. Al volver a abrir la aplicación, retoma la sesión en pausa.
+- **Biblioteca y búsqueda.** Explora artistas, álbumes, géneros y carpetas. Combina filtros para encontrar, por ejemplo, tus favoritas de un año concreto que duren menos de cuatro minutos.
+- **Listas y cola.** Crea listas, selecciona varias pistas y decide cuáles sonarán a continuación y cuáles irán al final de la cola.
+- **Carátulas.** Visualiza las portadas incrustadas en tus archivos o busca una alternativa por álbum.
+- **Metadatos.** Corrige títulos, artistas y álbumes en Miusicx. Para escribir los cambios en un archivo compatible, confirma el original en el selector de Android.
+- **Letras en desarrollo.** El código local permite crear y editar letras e importar archivos LRC o TXT. Estas herramientas aún no están en el APK publicado.
+- **Aleatorio dinámico.** Si retrocedes y vuelves a pulsar *Siguiente*, Miusicx elige otra pista cuando hay alternativas. El modo clásico conserva el orden de la mezcla.
 
-## Desarrollo
+## Privacidad y uso sin conexión
 
-El proyecto usa Flutter, Dart, Kotlin y las API de Android. Necesitas Flutter con Dart 3.14 o posterior, el SDK de Android, Java 17 o posterior y ADB.
+La reproducción, la búsqueda en tu biblioteca y las listas funcionan sin Internet. Tú decides a qué carpetas puede acceder Miusicx.
+
+Las consultas en línea son opcionales. Según lo que busques, Miusicx envía términos como el título, el artista o el álbum a MusicBrainz, Wikidata o Wikimedia Commons. También obtiene portadas de Cover Art Archive. Puedes gestionar la caché en **Ajustes**. La versión en desarrollo permite consultar letras en LRCLIB.
+
+## Formatos y requisitos
+
+El APK oficial requiere **Android 7.0 o posterior y un dispositivo ARM64**.
+
+La biblioteca reconoce MP3, FLAC, AAC, M4A, WAV, OGG, OGA, Opus, AMR, AIF, AIFF, ALAC y WMA. La reproducción depende de los códecs disponibles en el dispositivo. La edición del archivo original solo está disponible para algunos formatos.
+
+## Descarga e instalación
+
+1. Abre [la última versión en GitHub](https://github.com/SphereTicx/Miusicx/releases/latest) y descarga el archivo `.apk` de la sección de archivos adjuntos.
+2. Abre el APK y sigue las indicaciones de Android para instalarlo.
+3. Inicia Miusicx y selecciona las carpetas de música que quieras incluir en la biblioteca.
+
+## Estado del desarrollo
+
+Miusicx está en desarrollo activo para Android. Las capturas muestran la interfaz en desarrollo y pueden diferir de la [versión publicada](https://github.com/SphereTicx/Miusicx/releases/latest).
+
+## Errores, sugerencias y contribuciones
+
+[Abre una incidencia](https://github.com/SphereTicx/Miusicx/issues) para informar de un error o proponer una mejora. Si algo falla, indica la versión de Miusicx, el modelo del dispositivo, la versión de Android y los pasos para reproducir el problema. Omite datos personales y rutas privadas.
+
+Para contribuir, crea una copia del [repositorio](https://github.com/SphereTicx/Miusicx) en GitHub, trabaja en una rama y envía una solicitud de incorporación con una descripción del cambio y las pruebas realizadas.
+
+## Compilar desde el código fuente
+
+Necesitas Git, Flutter con Dart 3.14 o posterior de la serie 3, el SDK de Android y Java 17. Para ejecutar la aplicación, conecta un dispositivo con depuración USB o inicia un emulador.
 
 ```sh
+git clone https://github.com/SphereTicx/Miusicx.git
+cd Miusicx
 flutter pub get
 flutter analyze
 flutter test
 flutter run
 ```
 
-Para compilar un APK ARM64 en modo release:
+Para generar un APK de depuración, ejecuta `flutter build apk --debug`.
+
+<details>
+<summary>Compilación de distribución para ARM64</summary>
+
+Guarda la clave PKCS#12 fuera del repositorio y configura las variables de entorno `MIUSICX_RELEASE_STORE`, `MIUSICX_RELEASE_ALIAS` y `MIUSICX_RELEASE_PASSWORD`.
 
 ```sh
 flutter build apk --release --target-platform android-arm64 --split-per-abi
 ```
 
-La firma de distribución usa las variables `MIUSICX_RELEASE_STORE`, `MIUSICX_RELEASE_ALIAS` y `MIUSICX_RELEASE_PASSWORD`. La clave PKCS#12 debe guardarse fuera del repositorio. Con el APK firmado puedes instalarlo mediante `adb install -r <archivo.apk>`.
+</details>
 
-## Estado
+## Desarrollo y marca
 
-Aplicación Android en desarrollo activo. El historial de versiones está en [CHANGELOG.md](CHANGELOG.md).
+[Bryan Jamir Fuentes Casallo](https://github.com/jfuentesdev-jpg) desarrolla Miusicx bajo la marca [SphereTicx](https://github.com/SphereTicx). Visita el [sitio oficial de SphereTicx](https://sphereticx.github.io/).
 
-Desarrollado por [SphereTicx](https://github.com/SphereTicx-Co).
+## Historial y licencia
 
-## Licencia
+Consulta el [historial de cambios](CHANGELOG.md) para conocer las novedades de cada versión.
 
 Copyright © 2026 Bryan Jamir Fuentes Casallo.
 
