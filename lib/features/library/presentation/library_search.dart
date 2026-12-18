@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../app/theme/app_theme.dart';
 import '../../../app/theme/inferno_widgets.dart';
 import '../../albums/domain/music_album.dart';
+import '../../albums/presentation/albums_view.dart';
 import '../../playback/presentation/playback_controller.dart';
 import '../../playlists/domain/local_playlist.dart';
 import '../../playlists/presentation/playlist_cover.dart';
@@ -369,7 +370,7 @@ class _LibrarySearchState extends State<LibrarySearch> {
       body: SafeArea(
         child: InfernoWidth(
           child: CollectionScrollView(
-            tracks: ranked ? songs : const [],
+            tracks: const [],
             playback: widget.playback,
             controller: _scroll,
             scrollCacheExtent: const ScrollCacheExtent.pixels(100),
@@ -411,18 +412,6 @@ class _LibrarySearchState extends State<LibrarySearch> {
                           child: Text('${widget.playlists.error} Reintentar'),
                         ),
                 ),
-              if (ranked && songs.isNotEmpty)
-                SliverToBoxAdapter(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: Inferno.gutter,
-                    ),
-                    child: CollectionPlayButton(
-                      tracks: songs,
-                      playback: widget.playback,
-                    ),
-                  ),
-                ),
               _section(
                 ranked ? _criteria.order.label : 'Canciones',
                 preview,
@@ -432,48 +421,60 @@ class _LibrarySearchState extends State<LibrarySearch> {
                 const SliverToBoxAdapter(
                   child: CollectionSection(title: 'Álbumes'),
                 ),
-                SliverToBoxAdapter(
-                  child: SizedBox(
-                    height: max(
-                      68.0,
-                      MediaQuery.textScalerOf(context).scale(40) + 24,
+                if (_criteria.type == SearchType.albums)
+                  albumSliver(
+                    context,
+                    albums.length,
+                    (_, i) => AlbumTile(
+                      album: albums[i],
+                      artwork: artwork,
+                      onOpen: (album) =>
+                          _open(context, () => widget.onAlbum(album)),
                     ),
-                    child: ListView.builder(
-                      scrollDirection: Axis.horizontal,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: Inferno.gutter,
+                  )
+                else
+                  SliverToBoxAdapter(
+                    child: SizedBox(
+                      height: max(
+                        68.0,
+                        MediaQuery.textScalerOf(context).scale(40) + 24,
                       ),
-                      itemCount: albums.length,
-                      itemExtent: 224,
-                      itemBuilder: (context, i) {
-                        final album = albums[i];
-                        return ListTile(
-                          contentPadding: const EdgeInsets.only(right: 12),
-                          leading: CollectionCover(
-                            artwork: _albumImage(album),
-                            size: 44,
-                            radius: 8,
-                          ),
-                          title: Text(
-                            album.title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          subtitle: Text(
-                            [
-                              album.artist,
-                              songCount(album.tracks.length),
-                            ].nonNulls.join(' · '),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          onTap: () =>
-                              _open(context, () => widget.onAlbum(album)),
-                        );
-                      },
+                      child: ListView.builder(
+                        scrollDirection: Axis.horizontal,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: Inferno.gutter,
+                        ),
+                        itemCount: albums.length,
+                        itemExtent: 224,
+                        itemBuilder: (context, i) {
+                          final album = albums[i];
+                          return ListTile(
+                            contentPadding: const EdgeInsets.only(right: 12),
+                            leading: CollectionCover(
+                              artwork: _albumImage(album),
+                              size: 44,
+                              radius: 8,
+                            ),
+                            title: Text(
+                              album.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            subtitle: Text(
+                              [
+                                album.artist,
+                                songCount(album.tracks.length),
+                              ].nonNulls.join(' · '),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            onTap: () =>
+                                _open(context, () => widget.onAlbum(album)),
+                          );
+                        },
+                      ),
                     ),
                   ),
-                ),
               ],
               _section('Artistas', artists.length, (context, i) {
                 final artist = artists[i];

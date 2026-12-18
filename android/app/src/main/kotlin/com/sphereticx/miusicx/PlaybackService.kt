@@ -43,11 +43,14 @@ class PlaybackService : Service() {
     private lateinit var artwork: PlaybackArtwork
     private val libraryActivity by lazy { LibraryActivityStore.of(applicationContext) }
     private var latest = PlaybackSnapshot()
+    private var restoringQueue = false
     private var revision = 0L
     private var foreground = false
     private var destroyed = false
     private var notifiedSecond = -1
-    private val pauseTimeout = Runnable { leaveForeground() }
+    private val pauseTimeout = Runnable {
+        if (latest.temporary) submit(PlaybackCommand.Stop) else leaveForeground()
+    }
     private val routeReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             if (intent.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY && foreground) {
@@ -170,6 +173,7 @@ class PlaybackService : Service() {
     }
 
     internal fun setFavorite(uri: String?, enabled: Boolean) {
+        if (latest.temporary) return
         val active = latest.uri ?: return
         if (active.toString() != uri || latest.favorite == enabled) return
         libraryActivity.setFavorite(active, enabled)
@@ -179,14 +183,24 @@ class PlaybackService : Service() {
 
     internal fun submit(command: PlaybackCommand) {
         val startsAudio = when (command) {
-            is PlaybackCommand.PlayQueue, is PlaybackCommand.PlayQueued -> true
+            is PlaybackCommand.OpenAudio, is PlaybackCommand.PlayQueue, is PlaybackCommand.PlayQueued -> true
             PlaybackCommand.Resume -> latest.uri != null
             PlaybackCommand.Previous -> latest.canPrevious
             PlaybackCommand.Next -> latest.canNext
             else -> false
         }
         if (startsAudio) enterForeground()
-        if(command == PlaybackCommand.Refresh) artwork.select(null)
+        if (command is PlaybackCommand.OpenAudio) {
+            restoringQueue = false
+            latest = PlaybackSnapshot(temporary = true, uri = command.token, status = PlaybackStatus.LOADING,
+                title = "Abriendo audio…",
+                activityRevision = latest.activityRevision, statisticsRevision = latest.statisticsRevision)
+            artwork.select(null)
+            publishSession(latest)
+            updateNotification(latest)
+            listeners.toList().forEach { it(latest) }
+        }
+        if(command == PlaybackCommand.Refresh && !latest.temporary) artwork.select(null)
         engine.submit(command, ++revision)
     }
 
@@ -224,11 +238,12 @@ class PlaybackService : Service() {
 
     private fun onEngineState(state: PlaybackSnapshot, timingOnly: Boolean) {
         if (destroyed || state.revision != revision) return
+        if (latest.temporary && !state.temporary) restoringQueue = true
         if (!timingOnly) {
-            artwork.select(state.uri)
+            artwork.select(state.uri, state.temporary, state.embedded)
             artwork.preload(if (state.status == PlaybackStatus.PLAYING) state.nextArtworkUri else null)
         }
-        val favorite = if (state.uri == latest.uri) latest.favorite else state.uri?.let(libraryActivity::isFavorite) ?: false
+        val favorite = if (state.temporary) false else if (state.uri == latest.uri) latest.favorite else state.uri?.let(libraryActivity::isFavorite) ?: false
         latest = state.copy(
             year = state.year ?: artwork.year,
             favorite = favorite,
@@ -238,7 +253,12 @@ class PlaybackService : Service() {
             originalArtworkAvailable = artwork.originalAvailable,
         )
         listeners.toList().forEach { it(latest) }
-        if (!foreground) return
+        if (restoringQueue && state.status != PlaybackStatus.LOADING) {
+            restoringQueue = false
+            publishSession(latest)
+            if (state.status != PlaybackStatus.PLAYING) leaveForeground()
+        }
+        if (!foreground || restoringQueue) return
         if (timingOnly) {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU && notifiedSecond != state.position / 1000) {
                 updateNotification(state)
@@ -248,8 +268,10 @@ class PlaybackService : Service() {
 
         main.removeCallbacks(pauseTimeout)
         when (state.status) {
-            PlaybackStatus.IDLE, PlaybackStatus.STOPPED, PlaybackStatus.COMPLETED, PlaybackStatus.ERROR ->
+            PlaybackStatus.IDLE, PlaybackStatus.STOPPED, PlaybackStatus.COMPLETED, PlaybackStatus.ERROR -> {
+                publishSession(state)
                 leaveForeground()
+            }
             else -> {
                 publishSession(state)
                 updateNotification(state)
@@ -296,7 +318,7 @@ class PlaybackService : Service() {
         if (state.awaitingFocus) {
             playback.addCustomAction(ACTION_PAUSE, "Cancelar reanudación", android.R.drawable.ic_media_pause)
         }
-        if (state.uri != null) {
+        if (state.uri != null && !state.temporary) {
             playback.addCustomAction(ACTION_SHUFFLE, shuffleLabel(state), shuffleIcon(state))
             playback.addCustomAction(ACTION_REPEAT, repeatLabel(state), repeatIcon(state))
         }
@@ -340,7 +362,7 @@ class PlaybackService : Service() {
             compactActions++
         }
         if (compactActions > 0) style.setShowActionsInCompactView(*IntArray(compactActions) { it })
-        if (state.uri != null) {
+        if (state.uri != null && !state.temporary) {
             builder.addAction(shuffleIcon(state), shuffleLabel(state), shuffleAction)
             builder.addAction(repeatIcon(state), repeatLabel(state), repeatAction)
         }

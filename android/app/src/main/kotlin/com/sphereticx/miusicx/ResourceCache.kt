@@ -11,7 +11,6 @@ internal class ResourceCache private constructor(app: Context) {
     private val prefs = app.getSharedPreferences("cache_limits", 0)
     private val directories = mapOf(
         "covers" to File(app.filesDir, "covers_v1"),
-        "portraits" to File(app.filesDir, "artist_portraits"),
         "queries" to File(app.filesDir, "lookup_v1"),
         "images" to File(app.filesDir, "remote_images_v1"),
         "collages" to File(app.filesDir, "collages_v1")
@@ -73,6 +72,7 @@ internal class ResourceCache private constructor(app: Context) {
                 val category = requireNotNull(call.argument<String>("category"))
                 require(category in listOf("queries", "images", "collages"))
                 val key = requireNotNull(call.argument<String>("key"))
+                val maximum = if(category=="images") 16000000 else 6000000
                 val file = File(directories.getValue(category), digest(key))
                 if (call.method == "remove") {
                     discard(file)
@@ -82,7 +82,7 @@ internal class ResourceCache private constructor(app: Context) {
                 if (call.method == "read") {
                     if (!file.exists()) return null
                     return try {
-                        require(file.length() in 9..6000008L)
+                        require(file.length() in 9L..(maximum+8L))
                         val data = atomic.readFully()
                         val expires = java.nio.ByteBuffer.wrap(data).long
                         if (expires > 0 && expires <= System.currentTimeMillis()) {
@@ -95,7 +95,7 @@ internal class ResourceCache private constructor(app: Context) {
                     } catch (_: Exception) { discard(file); null }
                 }
                 val bytes = requireNotNull(call.argument<ByteArray>("bytes"))
-                require(bytes.size in 1..6000000)
+                require(bytes.size in 1..maximum)
                 file.parentFile!!.mkdirs()
                 val output = atomic.startWrite()
                 try {

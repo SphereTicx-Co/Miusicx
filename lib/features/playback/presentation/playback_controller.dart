@@ -36,6 +36,9 @@ class PlaybackController extends ChangeNotifier {
 
   void _publish() {
     _controls.value = (
+      state.temporary,
+      state.sleeping,
+      state.originalArtworkAvailable,
       state.title,
       state.artist,
       state.hasTrack,
@@ -125,7 +128,14 @@ class PlaybackController extends ChangeNotifier {
     if (!_closed) await _engine.playQueue(tracks, index, shuffled: shuffled);
   });
 
-  void Function(List<LocalTrack>, Set<String>)? browseTracks;
+  void Function(
+    List<LocalTrack>,
+    Set<String>, {
+    bool selectionOnly,
+    bool hideSelection,
+    bool hidePlayback,
+  })?
+  browseTracks;
   Future<void> favorites(List<String> ids, bool enabled) async {
     await _attach();
     if (!_closed) await _engine.favorites(ids, enabled);
@@ -137,11 +147,38 @@ class PlaybackController extends ChangeNotifier {
         if (!_closed) await _engine.append(tracks, next: next);
       });
 
+  Future<String?> recentSleep() => _engine.recentSleep();
+  Future<void> sleep(int minutes, int songs, int fade) =>
+      _run(() => _engine.sleep(minutes, songs, fade));
   Future<void> toggle() =>
       _run(state.canPause ? _engine.pause : _engine.resume);
   Future<void> stop() => _run(_engine.stop);
+  Future<void> closeTemporary() async {
+    final token = state.trackUri;
+    if (state.temporary && token != null) {
+      await _run(() => _engine.closeTemporary(token));
+    }
+  }
+
   Future<void> playQueued(int slot, int queueRevision) =>
       _run(() => _engine.playQueued(slot, queueRevision));
+  Future<void> editQueue(
+    String action,
+    int revision, {
+    String? id,
+    String? name,
+    int? from,
+    int? to,
+  }) => _run(
+    () => _engine.editQueue(
+      action,
+      revision,
+      id: id,
+      name: name,
+      from: from,
+      to: to,
+    ),
+  );
   Future<void> clearQueue() => _run(_engine.clearQueue);
   Future<void> previous() => _run(_engine.previous);
   Future<void> next() => _run(_engine.next);

@@ -20,8 +20,6 @@ internal class LibraryTagCache(context: Context) {
 
     fun add(id: String, modified: Long, size: Long, tags: Map<String, Any?>) {
         if (modified <= 0 || size < 0 || tags.isEmpty()) return
-        // A sequential SAF scan larger than the budget must not evict all of the
-        // warm entries before reaching them. Uncached documents remain playable.
         if (entries.size >= MAX_ENTRIES && id !in entries) return
         entries[id] = Entry(modified, size, tags)
         dirty = true
@@ -55,15 +53,20 @@ internal class LibraryTagCache(context: Context) {
 
     fun save() {
         if (!dirty) return
-        val rows = JSONArray()
-        for ((id, entry) in entries) {
-            rows.put(JSONObject().put("id", id).put("modified", entry.modified)
-                .put("size", entry.size).put("tags", JSONObject(entry.tags)))
-        }
         runCatching {
             val stream = file.startWrite()
             try {
-                stream.write(rows.toString().toByteArray(Charsets.UTF_8))
+                val writer = stream.bufferedWriter()
+                writer.write("[")
+                var first = true
+                for ((id, entry) in entries) {
+                    if (!first) writer.write(",")
+                    first = false
+                    writer.write(JSONObject().put("id", id).put("modified", entry.modified)
+                        .put("size", entry.size).put("tags", JSONObject(entry.tags)).toString())
+                }
+                writer.write("]")
+                writer.flush()
                 file.finishWrite(stream)
                 dirty = false
             } catch (error: Exception) {
@@ -74,6 +77,6 @@ internal class LibraryTagCache(context: Context) {
     }
 
     private companion object {
-        const val MAX_ENTRIES = 4096
+        const val MAX_ENTRIES = 20000
     }
 }

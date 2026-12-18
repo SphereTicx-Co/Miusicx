@@ -8,6 +8,7 @@ class LibraryController extends ChangeNotifier {
   final _library = const AndroidMusicLibrary();
   bool _disposed = false;
   bool busy = false;
+  bool refreshing = false;
   LibraryScan? result;
   String? error;
   final activity = ValueNotifier(const LibraryActivity());
@@ -22,6 +23,37 @@ class LibraryController extends ChangeNotifier {
       }
     } on Exception {
       // Preserve the last snapshot when the native service is unavailable.
+    }
+  }
+
+  Future<String?> refresh() async {
+    final previous = result;
+    if (_disposed || busy || previous == null) return null;
+    busy = refreshing = true;
+    final request = _activityRequest;
+    notifyListeners();
+    try {
+      final next = await _library.scan(
+        previous: previous,
+        activity: activity.value,
+      );
+      if (_disposed) return null;
+      result = next;
+      final changed =
+          !identical(previous.tracks, next.tracks) ||
+          !identical(previous.folders, next.folders);
+      error = null;
+      if (request == _activityRequest) {
+        activity.value = next.activity;
+      } else if (changed) {
+        await refreshActivity();
+      }
+      return null;
+    } on Exception {
+      return 'No se pudo actualizar la biblioteca. Revisa el acceso a las carpetas.';
+    } finally {
+      busy = refreshing = false;
+      if (!_disposed) notifyListeners();
     }
   }
 

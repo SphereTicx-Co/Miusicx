@@ -55,6 +55,53 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  testWidgets('Cancelar el borrado conserva el archivo sin abrir SAF', (
+    tester,
+  ) async {
+    await open(tester);
+    var calls = 0;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('com.sphereticx.miusicx/song'),
+      (call) async {
+        if (call.method == 'delete') calls++;
+        return null;
+      },
+    );
+    await tester.tap(find.byTooltip('Opciones de Brisa'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Eliminar canción'));
+    await tester.pumpAndSettle();
+    expect(find.text('Eliminar del almacenamiento'), findsOneWidget);
+    await tester.tap(find.text('Cancelar'));
+    await tester.pumpAndSettle();
+    expect(calls, 0);
+    expect(find.text('Brisa'), findsOneWidget);
+  });
+  testWidgets(
+    'Álbumes mueve selección al detalle y conserva filtros en búsqueda',
+    (tester) async {
+      await open(tester);
+      Future<void> tap(Finder finder) async {
+        await tester.tap(finder.first);
+        await tester.pumpAndSettle();
+      }
+
+      await tap(find.text('Álbumes'));
+      expect(find.byTooltip('Seleccionar'), findsNothing);
+      expect(find.text('D'), findsOneWidget);
+      await tap(find.byTooltip('Vista de lista'));
+      expect(find.byType(SliverGrid), findsNothing);
+      await tap(find.text('Disco'));
+      expect(find.byTooltip('Seleccionar'), findsOneWidget);
+      await tester.tap(find.byTooltip('Buscar música'));
+      await tester.pump();
+      // Inspect the route independently of the background filter index.
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.byTooltip('Filtros'), findsOneWidget);
+      expect(find.byTooltip('Aleatorio'), findsNothing);
+      expect(find.text('Reproducir'), findsNothing);
+    },
+  );
   testWidgets(
     'Inicio ordena, usa todo el ancho y abre la selección directamente',
     (tester) async {
@@ -123,6 +170,7 @@ void main() {
     expect(find.text('Criterios de clasificación'), findsNothing);
     await closePanel(tester);
     expect(find.text('Disco'), findsOneWidget);
+    expect(find.byType(SliverGrid), findsOneWidget);
     expect(find.text('Brisa'), findsNothing);
     await tester.enterText(find.byType(TextField), 'brisa');
     await tester.pump(const Duration(milliseconds: 200));
@@ -161,7 +209,7 @@ void main() {
         lessThan(tester.getTopLeft(find.text('Árbol')).dy),
       );
       expect(find.text('Cielo'), findsNothing);
-      expect(find.byTooltip('Aleatorio'), findsOneWidget);
+      expect(find.byTooltip('Aleatorio'), findsNothing);
       await panel(tester);
       await choose(tester, 'Más escuchadas');
       await closePanel(tester);

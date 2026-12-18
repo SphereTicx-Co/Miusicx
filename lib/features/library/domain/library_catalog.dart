@@ -8,6 +8,23 @@ class LibraryCatalog {
   LibraryCatalog(this.tracks);
 
   final List<LocalTrack> tracks;
+  late final duplicates = _duplicates();
+
+  List<LocalTrack> _duplicates() {
+    final groups = <(int, int, String), List<LocalTrack>>{};
+    for (final track in tracks) {
+      final size = track.size ?? 0;
+      final ms = track.duration?.inMilliseconds ?? 0;
+      final artist = track.artist?.trim().toLowerCase() ?? '';
+      if (size <= 0 || ms <= 0) continue;
+      groups.putIfAbsent((size, ms, artist), () => []).add(track);
+    }
+    return [
+      for (final group in groups.values)
+        if (group.length > 1) ...group,
+    ];
+  }
+
   late final genres = groupGenres(tracks);
   late final artists = _groupArtists();
   LibraryCollections? _collections;

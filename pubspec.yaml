@@ -1,7 +1,7 @@
 name: miusicx
 description: Reproductor musical local de SphereTicx.
 publish_to: 'none'
-version: 0.4.2+7
+version: 0.5.0+2008
 
 environment:
   sdk: ^3.14.0

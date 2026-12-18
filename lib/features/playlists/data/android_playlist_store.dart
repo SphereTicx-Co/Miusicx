@@ -9,6 +9,11 @@ class AndroidPlaylistStore {
 
   static const _channel = MethodChannel('com.sphereticx.miusicx/playlists');
 
+  Future<Map<String, dynamic>?> pick() =>
+      _channel.invokeMapMethod<String, dynamic>('import', <String, Object>{});
+  Future<bool?> export(String name, String text) =>
+      _channel.invokeMethod<bool>('export', {'name': name, 'text': text});
+
   Future<List<LocalPlaylist>> read() async {
     final source = await _channel.invokeMethod<String>('read');
     if (source == null) {
@@ -24,10 +29,14 @@ class AndroidPlaylistStore {
         if (!ids.add(id) || name.trim().isEmpty) {
           throw const FormatException('Lista inválida');
         }
-        final tracks = (map['tracks'] as List<Object?>).cast<String>().toSet();
+        final tracks = (map['tracks'] as List<Object?>).cast<String>();
         return LocalPlaylist(
           id: id,
           name: name,
+          favorite: map['favorite'] == true,
+          rule: map['rule'] == null
+              ? null
+              : SmartRule.from(map['rule'] as Map<String, Object?>),
           trackIds: List.unmodifiable(tracks),
         );
       }),
@@ -38,7 +47,13 @@ class AndroidPlaylistStore {
       _channel.invokeMethod<void>('write', {
         'data': jsonEncode([
           for (final list in lists)
-            {'id': list.id, 'name': list.name, 'tracks': list.trackIds},
+            {
+              'id': list.id,
+              'name': list.name,
+              'tracks': list.rule == null ? list.trackIds : const <String>[],
+              'favorite': list.favorite,
+              'rule': list.rule?.toJson(),
+            },
         ]),
       });
 }

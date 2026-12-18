@@ -13,7 +13,7 @@ import java.security.MessageDigest
 import java.util.concurrent.Executors
 import org.json.JSONObject
 
-internal class SongFiles(private val app:Activity,messenger:BinaryMessenger){
+internal class SongFiles(private val app:Activity,messenger:BinaryMessenger,private val onDeleted:(String)->Unit){
     private val channel=MethodChannel(messenger,"com.sphereticx.miusicx/song")
     private val worker=Executors.newSingleThreadExecutor()
     private var pending:Pair<MethodCall,MethodChannel.Result>?=null
@@ -21,6 +21,12 @@ internal class SongFiles(private val app:Activity,messenger:BinaryMessenger){
     init {
         worker.execute { SongShare.clean(app) }
         channel.setMethodCallHandler { call,out ->
+            if (call.method == "offline" || call.method == "setOffline") {
+                val settings = app.getSharedPreferences("artist_portraits", Context.MODE_PRIVATE)
+                if (call.method == "setOffline") settings.edit().putBoolean("offline",call.arguments == true).apply()
+                out.success(settings.getBoolean("offline", false))
+                return@setMethodCallHandler
+            }
             if (call.method == "online") {
                 out.success(runCatching {
                     val networks = app.getSystemService(android.net.ConnectivityManager::class.java)
@@ -28,15 +34,28 @@ internal class SongFiles(private val app:Activity,messenger:BinaryMessenger){
                 }.getOrNull())
                 return@setMethodCallHandler
             }
+            if (call.method == "googleImages") {
+                try {
+                    val query = requireNotNull(call.argument<String>("query"))
+                    require(query.isNotBlank() && query.length <= 1024)
+                    val search = Uri.parse("https://www.google.com/search").buildUpon()
+                        .appendQueryParameter("udm", "2")
+                        .appendQueryParameter("q", "$query album cover").build()
+                    app.startActivity(Intent(Intent.ACTION_VIEW,search).addCategory(Intent.CATEGORY_BROWSABLE))
+                    out.success(null)
+                } catch (_: Exception) { out.error("browser","No se pudo abrir el navegador.",null) }
+                return@setMethodCallHandler
+            }
             val uri=Uri.parse(call.argument<String>("uri")!!)
             try {
                 when(call.method){
-                    "pick","write" -> {
+                    "pick","write","delete" -> {
                         check(pending==null)
-                        val write=call.method=="write"
+                        val write=call.method!="pick"
                         val intent=Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
                             .setType(if(write)"audio/*" else "image/*")
                         if(write)intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                        if(write && android.os.Build.VERSION.SDK_INT>=26) intent.putExtra(DC.EXTRA_INITIAL_URI,uri)
                         app.startActivityForResult(intent,8612)
                         pending=call to out
                     }
@@ -72,6 +91,14 @@ internal class SongFiles(private val app:Activity,messenger:BinaryMessenger){
         worker.execute {
             try{
                 val uri=Uri.parse(call.argument<String>("uri")!!)
+                if (call.method == "coverSize") {
+                    val bytes = requireNotNull(call.argument<ByteArray>("bytes"))
+                    val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeByteArray(bytes,0,bytes.size,options)
+                    out.success(if(options.outWidth > 0 && options.outHeight > 0)
+                        "${options.outWidth} × ${options.outHeight}" else null)
+                    return@execute
+                }
                 val key=id(uri)
                 val prefs=prefs(app)
                 val result:Any=when(call.method){
@@ -80,22 +107,53 @@ internal class SongFiles(private val app:Activity,messenger:BinaryMessenger){
                         app.runOnUiThread {
                             try {
                                 check(!app.isFinishing && !app.isDestroyed)
-                                app.startActivity(Intent.createChooser(intent,"Compartir archivo"))
+                                app.startActivity(Intent.createChooser(intent,"Compartir"))
                                 out.success(true)
                             } catch (_: Exception) { out.error("share","No se pudo abrir el menú para compartir",null) }
                         }
                         return@execute
                     }
+                    "lyrics" -> {
+                        val saved = lyricFile(key)
+                        val state = try { JSONObject(String(saved.readFully())) }
+                            catch (e: FileNotFoundException) {
+                                if (saved.baseFile.exists()) throw e
+                                JSONObject()
+                            }
+                        val texts = JSONObject()
+                        runCatching { sidecar(uri)?.let { texts.put("Archivo LRC", it) } }
+                        runCatching {
+                            resolver.openInputStream(uri)?.use { LyricTags.read(it) }?.forEachIndexed { index, value ->
+                                texts.put(if (index == 0) "Incrustada" else "Incrustada ${index+1}", value)
+                            }
+                        }
+                        state.put("local",texts)
+                            .put("style", prefs.getString("lyricStyle", null)).toString()
+                    }
+                    "lyricStyle" -> {
+                        check(prefs.edit().putString("lyricStyle", call.argument<String>("style")).commit())
+                        true
+                    }
+                    "saveLyrics" -> {
+                        val data = requireNotNull(call.argument<String>("data")).toByteArray()
+                        require(data.size <= 12 * 1024 * 1024)
+                        val file = lyricFile(key)
+                        val stream = file.startWrite()
+                        try { stream.write(data); file.finishWrite(stream) }
+                        catch (e: Exception) { file.failWrite(stream); throw e }
+                        true
+                    }
                     "info" -> info(uri)
-                    "pick" -> resolver.openInputStream(selected!!)!!.use { optimize(limited(it)) }
+                    "pick" -> resolver.openInputStream(selected!!)!!.use { limited(it) }
                     "cover" -> {
-                        val data=call.argument<ByteArray>("bytes")?.let(::optimize)
+                        val data=call.argument<ByteArray>("bytes")
+                        val extension = data?.let { imageExtension(it) }
                         val targets=call.argument<Map<String,String>>("targets")!!
                         val edit=prefs.edit()
                         val previous=mutableListOf<File>()
                         val folder=File(app.filesDir,"caratulas").apply{mkdirs()}
                         val filename=call.argument<String>("title").orEmpty().filter{it.isLetterOrDigit() || it==' '}.take(32).ifBlank{"Canción"}
-                        val file=File(folder,"$filename-$key-${System.nanoTime()}.webp")
+                        val file=File(folder,"$filename-$key-${System.nanoTime()}.$extension")
                         if(data!=null) file.outputStream().use{it.write(data);it.fd.sync()}
                         for(source in targets.keys){
                             val field="art"+id(Uri.parse(source))
@@ -107,6 +165,21 @@ internal class SongFiles(private val app:Activity,messenger:BinaryMessenger){
                         previous.distinct().filterNot{it.name in remaining}.forEach{it.delete()}
                         true
                     }
+                    "delete" -> {
+                        requireNotNull(selected)
+                        require(DC.isTreeUri(uri) && selected.authority == uri.authority &&
+                            DC.getDocumentId(selected) == DC.getDocumentId(uri)) {
+                            "Selecciona exactamente la canción original."
+                        }
+                        val flags = resolver.query(selected, arrayOf(DC.Document.COLUMN_FLAGS), null, null, null)
+                            ?.use { if (it.moveToFirst()) it.getInt(0) else 0 } ?: 0
+                        require(flags and DC.Document.FLAG_SUPPORTS_DELETE != 0) {
+                            "El proveedor no permite eliminar este archivo."
+                        }
+                        check(DC.deleteDocument(resolver, selected))
+                        onDeleted(uri.toString())
+                        true
+                    }
                     "save","write" -> {
                         val values=call.argument<Map<String,String>>("values").orEmpty()
                         val obj=JSONObject(prefs.getString(key,"{}")!!)
@@ -115,7 +188,7 @@ internal class SongFiles(private val app:Activity,messenger:BinaryMessenger){
                             require(selected.authority==uri.authority && DC.getDocumentId(selected)==DC.getDocumentId(uri)){"Selecciona exactamente la canción original."}
                             val embed=call.argument<Boolean>("embed")==true
                             val restore=call.argument<Boolean>("restore")==true
-                            TagWriter.write(app,selected,key,values,if(embed)optimize(requireNotNull(call.argument<ByteArray>("bytes"))) else null,restore)
+                            TagWriter.write(app,selected,key,values - "mbid",if(embed)optimize(requireNotNull(call.argument<ByteArray>("bytes"))) else null,restore)
                         }
                         check(prefs.edit().putString(key,obj.toString()).commit())
                         true
@@ -123,11 +196,40 @@ internal class SongFiles(private val app:Activity,messenger:BinaryMessenger){
                     else -> error("Operación desconocida")
                 }
                 out.success(result)
+            }catch(e:SecurityException){
+                out.error("permission","Android no concedió permiso para modificar este archivo.",null)
             }catch(e:Exception){
                 out.error("file",if(e is IllegalArgumentException)e.message else "No se pudo completar la operación. Comprueba el acceso y el espacio disponible.",null)
             }
         }
     }
+    private fun lyricFile(key:String) = android.util.AtomicFile(File(app.filesDir,"lyrics/$key.json"))
+
+    private fun sidecar(uri: Uri): String? {
+        val folder = parent(uri) ?: return null
+        val siblings = DC.buildChildDocumentsUriUsingTree(uri, DC.getDocumentId(folder))
+        val name = DC.getDocumentId(uri).substringAfterLast('/').substringBeforeLast('.') + ".lrc"
+        resolver.query(siblings, arrayOf(DC.Document.COLUMN_DOCUMENT_ID, DC.Document.COLUMN_DISPLAY_NAME),
+            null,null,null)?.use { rows ->
+            while (rows.moveToNext()) {
+                if (!name.equals(rows.getString(1), true)) continue
+                val file = DC.buildDocumentUriUsingTree(uri, rows.getString(0))
+                return resolver.openInputStream(file)?.use { input ->
+                    val bytes = ByteArrayOutputStream()
+                    val buffer = ByteArray(8192)
+                    while (true) {
+                        val n = input.read(buffer)
+                        if (n < 0) break
+                        require(bytes.size()+n <= 1048576)
+                        bytes.write(buffer,0,n)
+                    }
+                    LyricTags.decode(bytes.toByteArray())
+                }
+            }
+        }
+        return null
+    }
+
     private fun parent(uri:Uri):Uri? {
         if(uri.authority!="com.android.externalstorage.documents")return null
         val doc=DC.getDocumentId(uri)
@@ -161,6 +263,10 @@ internal class SongFiles(private val app:Activity,messenger:BinaryMessenger){
         }finally{ex.release()}
         m["folder"]=parent(uri)!=null
         m["embeddedBackup"]=File(app.filesDir,id(uri)+".apic").exists()
+        val identifiers=mutableMapOf<String,String>()
+        runCatching { resolver.openInputStream(uri)?.use { LyricTags.read(it,identifiers) } }
+        identifiers["isrc"]?.uppercase()?.takeIf { it.matches(Regex("[A-Z]{2}[A-Z0-9]{3}[0-9]{7}")) }?.let { m["isrc"]=it }
+        identifiers["mbid"]?.lowercase()?.takeIf { it.matches(Regex("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")) }?.let { m["mbid"]=it }
         return tags(app,uri,m)
     }
     private fun limited(input:InputStream):ByteArray{
@@ -175,6 +281,22 @@ internal class SongFiles(private val app:Activity,messenger:BinaryMessenger){
         return bytes.toByteArray()
     }
     @Suppress("DEPRECATION")
+    private fun imageExtension(bytes:ByteArray):String {
+        require(bytes.size in 1..16000000)
+        val bounds=BitmapFactory.Options().apply { inJustDecodeBounds=true }
+        BitmapFactory.decodeByteArray(bytes,0,bytes.size,bounds)
+        require(bounds.outWidth in 1..24000 && bounds.outHeight in 1..24000){"Imagen no compatible"}
+        bounds.inSampleSize = 1
+        while(maxOf(bounds.outWidth,bounds.outHeight)/bounds.inSampleSize>256) bounds.inSampleSize*=2
+        bounds.inJustDecodeBounds=false
+        requireNotNull(BitmapFactory.decodeByteArray(bytes,0,bytes.size,bounds)){"Imagen dañada"}.recycle()
+        return when(bounds.outMimeType){
+            "image/jpeg" -> "jpg"
+            "image/webp" -> "webp"
+            "image/png" -> "png"
+            else -> "img"
+        }
+    }
     private fun optimize(data:ByteArray):ByteArray{
         val bounds=BitmapFactory.Options().apply{inJustDecodeBounds=true}
         BitmapFactory.decodeByteArray(data,0,data.size,bounds)

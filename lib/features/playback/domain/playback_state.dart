@@ -14,6 +14,7 @@ enum PlaybackRepeat { off, one, all }
 
 class PlaybackState {
   const PlaybackState({
+    this.temporary = false,
     this.status = PlaybackStatus.idle,
     this.title,
     this.artist,
@@ -33,6 +34,9 @@ class PlaybackState {
     this.canNext = false,
     this.repeat = PlaybackRepeat.off,
     this.shuffled = false,
+    this.sleepMs = 0,
+    this.sleepSongs = 0,
+    this.sleepFade = 0,
     this.position = Duration.zero,
     this.duration = Duration.zero,
     this.awaitingFocus = false,
@@ -40,6 +44,7 @@ class PlaybackState {
   });
 
   final PlaybackStatus status;
+  final bool temporary;
   final String? title;
   final String? artist;
   final String? album;
@@ -58,6 +63,8 @@ class PlaybackState {
   final bool canNext;
   final PlaybackRepeat repeat;
   final bool shuffled;
+  final int sleepMs, sleepSongs, sleepFade;
+  bool get sleeping => sleepMs > 0 || sleepSongs > 0;
   final Duration position;
   final Duration duration;
   final bool awaitingFocus;
@@ -82,7 +89,13 @@ class PlaybackArtwork {
   final List<int> colors;
 }
 
-typedef PlaybackQueue = ({int revision, List<PlaybackQueueItem> entries});
+typedef PlaybackQueue = ({
+  int revision,
+  List<PlaybackQueueItem> entries,
+  Map<String, String> names,
+  String current,
+  bool stopAfter,
+});
 
 class PlaybackQueueItem {
   const PlaybackQueueItem(this.title, this.artist, {this.uri});

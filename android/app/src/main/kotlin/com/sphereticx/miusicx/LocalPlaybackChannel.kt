@@ -31,6 +31,10 @@ internal class LocalPlaybackChannel(
         methods.setMethodCallHandler { call, result ->
             val settings = context.getSharedPreferences("library_navigation", Context.MODE_PRIVATE)
             when (call.method) {
+                "recentSleep" -> {
+                    result.success(settings.getString("sleep", null))
+                    return@setMethodCallHandler
+                }
                 "lastFolder", "dynamicMode" -> {
                     result.success(if (call.method == "lastFolder") settings.getString("folder", null)
                         else settings.getBoolean("dynamic", true))
@@ -82,6 +86,12 @@ internal class LocalPlaybackChannel(
             }
 
             val command = when (call.method) {
+                "closeTemporary" -> PlaybackCommand.CloseTemporary(call.arguments as String)
+                "sleep" -> PlaybackCommand.Sleep(call.argument<Int>("minutes") ?: 0,
+                    call.argument<Int>("count") ?: 0, call.argument<Int>("fade") ?: 0).also {
+                    if (it.minutes > 0 || it.count > 0)
+                        settings.edit().putString("sleep", "${it.minutes},${it.count},${it.fade}").apply()
+                }
                 "playQueue" -> PlaybackCommand.PlayQueue(
                     call.argument<List<Map<String, String?>>>("tracks").orEmpty(),
                     call.argument<Int>("index") ?: -1,
@@ -96,6 +106,11 @@ internal class LocalPlaybackChannel(
                     settings.edit().putBoolean("dynamic", it.enabled).apply()
                 }
                 "refreshTrack" -> PlaybackCommand.Refresh
+                "editQueue" -> PlaybackCommand.Edit(
+                    call.argument<String>("action").orEmpty(), call.argument<Int>("revision") ?: -1,
+                    call.argument<Int>("from") ?: -1, call.argument<Int>("to") ?: -1,
+                    call.argument<String>("id").orEmpty(), call.argument<String>("name").orEmpty().trim(),
+                )
                 "clearQueue" -> PlaybackCommand.ClearQueue
                 "toggleShuffle" -> PlaybackCommand.ToggleShuffle
                 "cycleRepeat" -> PlaybackCommand.CycleRepeat
@@ -177,8 +192,20 @@ internal class LocalPlaybackChannel(
         sink?.error("player_unavailable", null, null)
     }
 
+    fun forgetSong(uri: String) {
+        main.post { whenReady { it?.submit(PlaybackCommand.ForgetSong(uri)) } }
+    }
+
     fun forgetTree(uri: String) {
         main.post { whenReady { it?.submit(PlaybackCommand.ForgetTree(uri)) } }
+    }
+
+    fun openAudio(uri: android.net.Uri) {
+        whenReady { target ->
+            if (target == null || runCatching { target.submit(PlaybackCommand.OpenAudio(uri)) }.isFailure) {
+                android.widget.Toast.makeText(context, "No se pudo abrir el audio.", android.widget.Toast.LENGTH_SHORT).show()
+            }
+        }
     }
 
     fun close() {

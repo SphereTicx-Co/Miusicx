@@ -6,6 +6,7 @@ import '../../../app/theme/inferno_widgets.dart';
 import 'now_playing_screen.dart';
 import 'playback_controller.dart';
 import 'playback_cover.dart';
+import 'song_title.dart';
 
 class MiniPlayer extends StatelessWidget {
   const MiniPlayer({super.key, required this.controller});
@@ -59,13 +60,12 @@ class MiniPlayer extends StatelessWidget {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  Text(
+                                  SongTitle(
                                     state.title ??
                                         (state.hasTrack
                                             ? 'Sin título'
                                             : 'Reproducción'),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
+                                    trackUri: state.trackUri,
                                     style: typography.titleMedium,
                                   ),
                                   Text(

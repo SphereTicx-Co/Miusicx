@@ -50,20 +50,25 @@ class LibraryArtwork {
       _stamps[uri] ??
       (modified: null, size: null, revision: _revision, art: null);
 
-  void updateTracks(List<LocalTrack> tracks) {
+  void updateTracks(List<LocalTrack> tracks, {Set<Uri>? displaced}) {
     _revision++;
-    final updated = {
-      for (final track in tracks)
-        track.uri: (
-          modified: track.modified,
-          size: track.size,
-          art: track.artVersion,
-          revision: (track.modified ?? 0) > 0 && (track.size ?? -1) >= 0
-              ? 0
-              : _revision,
-        ),
-    };
-    if (mapEquals(_stamps, updated)) return;
+    final updated = displaced == null ? <Uri, _Stamp>{} : _stamps;
+    if (displaced != null) {
+      for (final uri in displaced) {
+        updated.remove(uri);
+      }
+    }
+    for (final track in tracks) {
+      updated[track.uri] = (
+        modified: track.modified,
+        size: track.size,
+        art: track.artVersion,
+        revision: (track.modified ?? 0) > 0 && (track.size ?? -1) >= 0
+            ? 0
+            : _revision,
+      );
+    }
+    if (displaced == null && mapEquals(_stamps, updated)) return;
     _stamps = updated;
     for (final key in _cache.keys.toList()) {
       if (updated[key.uri] != key.stamp) {

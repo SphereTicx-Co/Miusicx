@@ -32,19 +32,18 @@ internal class PlaybackOrder {
             indices = indices.toMutableList().apply { addAll(indexOf(active) + 1, added) }
             return
         }
-        manual = manual + added
-        val slot = if (live) indices.indexOf(active) + 1 + manual.size - added.size else indices.size
-        indices = indices.toMutableList().apply { addAll(slot.coerceIn(0, size), added) }
+        indices = indices + added
+        if (live && manual.isNotEmpty()) manual = manual + added
     }
 
     private fun changeOrder(count: Int, active: Int) {
-        val pending = manual
+        val pending = manual.filter { it != active && it in 0 until count }
         reset(count, active)
         manual = pending
-        if (shuffled && pending.isNotEmpty()) {
+        if (pending.isNotEmpty()) {
             val ids = pending.toSet()
             indices = indices.filterNot { it in ids }.toMutableList().apply {
-                addAll(if (live) 1 else size, pending)
+                addAll(indexOf(active) + 1, pending)
             }
         }
     }
@@ -79,6 +78,12 @@ internal class PlaybackOrder {
         this.shuffled = shuffled
         this.repeat = repeat
         this.indices = indices
+    }
+
+    fun move(from: Int, to: Int, active: Int) {
+        indices = indices.toMutableList().apply { add(to, removeAt(from)) }
+        val upcoming = indices.drop(indices.indexOf(active) + 1)
+        manual = if (live) upcoming else upcoming.takeWhile(manual.toSet()::contains)
     }
 
     fun remap(remaining: Map<Int, Int>) {

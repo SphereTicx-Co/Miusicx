@@ -7,7 +7,7 @@ import java.nio.ByteOrder
 
 internal object FlacTags {
     private val names=mapOf("title" to "TITLE","artist" to "ARTIST","album" to "ALBUM","albumArtist" to "ALBUMARTIST",
-        "year" to "DATE","trackNumber" to "TRACKNUMBER","discNumber" to "DISCNUMBER","genre" to "GENRE","composer" to "COMPOSER")
+        "year" to "DATE","trackNumber" to "TRACKNUMBER","discNumber" to "DISCNUMBER","genre" to "GENRE","composer" to "COMPOSER","isrc" to "ISRC")
 
     fun length(read:(Int,Int)->ByteArray):Int {
         var pos=4

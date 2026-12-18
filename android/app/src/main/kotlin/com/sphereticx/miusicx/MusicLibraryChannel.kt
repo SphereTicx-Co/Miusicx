@@ -25,7 +25,15 @@ internal class MusicLibraryChannel(
     init {
         channel.setMethodCallHandler { call, result ->
             when (call.method) {
-                "scan" -> runAsync(result, "scan_failed", onSuccess = library::saveTagCache) { library.scan() }
+                "albumGrid" -> {
+                    val prefs = activity.getSharedPreferences("library_view", 0)
+                    (call.arguments as? Boolean)?.let { prefs.edit().putBoolean("grid", it).apply() }
+                    result.success(prefs.getBoolean("grid", true))
+                }
+                "scan" -> {
+                    val revision = call.argument<Int>("revision")
+                    runAsync(result, "scan_failed", onSuccess = library::saveTagCache) { library.scan(revision) }
+                }
                 "activity" -> runAsync(result, "activity_failed", work = library::activity)
                 "artwork" -> {
                     val uri = call.argument<String>("uri")?.let(Uri::parse)

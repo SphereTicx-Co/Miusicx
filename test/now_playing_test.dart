@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'package:miusicx/features/playback/presentation/playback_backdrop.dart';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -18,7 +20,11 @@ void main() {
     final messenger = tester.binding.defaultBinaryMessenger;
     const commands = MethodChannel('com.sphereticx.miusicx/playback');
     const events = 'com.sphereticx.miusicx/playback_state';
-    messenger.setMockMethodCallHandler(commands, (_) async => null);
+    MethodCall? lastCommand;
+    messenger.setMockMethodCallHandler(commands, (call) async {
+      lastCommand = call;
+      return null;
+    });
     messenger.setMockMethodCallHandler(
       const MethodChannel(events),
       (_) async => null,
@@ -31,11 +37,18 @@ void main() {
     addTearDown(controller.dispose);
     await controller.connect();
 
-    Future<void> playState(String text, String status) async {
+    Future<void> playState(
+      String text,
+      String status, {
+      bool temporary = false,
+    }) async {
       await messenger.handlePlatformMessage(
         events,
         const StandardMethodCodec().encodeSuccessEnvelope({
-          'trackUri': 'content://provider/document/$status',
+          'trackUri': temporary
+              ? 'temporary:test'
+              : 'content://provider/document/$status',
+          'temporary': temporary,
           'status': status,
           'title': text,
           'artist': text,
@@ -72,6 +85,19 @@ void main() {
     expect(tester.getRect(find.byType(Slider)), bar);
     expect(tester.getRect(find.text('Cola')), options);
     expect(tester.getRect(find.byTooltip('Canción siguiente')), next);
+    await playState('Archivo', 'playing', temporary: true);
+    expect(find.text('REPRODUCCIÓN TEMPORAL'), findsOneWidget);
+    expect(find.text('Cola'), findsNothing);
+    expect(find.text('Letras'), findsNothing);
+    expect(find.byTooltip('Añadir a favoritos'), findsNothing);
+    expect(find.byType(Slider), findsOneWidget);
+    await tester.tap(find.byTooltip('Pausar'));
+    expect(lastCommand?.method, 'pause');
+    await tester.tap(find.byTooltip('Cerrar reproducción temporal'));
+    expect(lastCommand?.method, 'closeTemporary');
+    expect(lastCommand?.arguments, 'temporary:test');
+    await playState('Corto', 'paused');
+    expect(find.text('Cola'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
@@ -92,6 +118,7 @@ void main() {
     const events = 'com.sphereticx.miusicx/playback_state';
     var requests = 0;
     messenger.setMockMethodCallHandler(commands, (call) async {
+      if (call.method == 'queue') return {'revision': 0, 'entries': <Object>[]};
       if (call.method != 'originalArtwork') return null;
       requests++;
       final green =
@@ -188,6 +215,29 @@ void main() {
     final blue = background();
     for (var i = 0; i < green.length; i++) {
       expect(blue[i], isNot(green[i]));
+    }
+    expect(requests, 2);
+    const song = MethodChannel('com.sphereticx.miusicx/song');
+    messenger.setMockMethodCallHandler(song, (_) async => '{}');
+    addTearDown(() => messenger.setMockMethodCallHandler(song, null));
+    for (final label in ['Letras', 'Cola', 'Temporizador']) {
+      await tester.ensureVisible(find.text(label));
+      await tester.tap(find.text(label));
+      await tester.pumpAndSettle();
+      final gradients = tester
+          .widgetList<AnimatedContainer>(
+            find.descendant(
+              of: find.byType(PlaybackSurface),
+              matching: find.byType(AnimatedContainer),
+            ),
+          )
+          .map((c) => c.decoration)
+          .whereType<BoxDecoration>()
+          .map((d) => d.gradient)
+          .whereType<LinearGradient>();
+      expect(gradients.any((g) => g.colors[1] == blue[1]), isTrue);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
     }
     expect(requests, 2);
     expect(tester.takeException(), isNull);

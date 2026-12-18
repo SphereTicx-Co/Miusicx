@@ -1,6 +1,8 @@
 package com.sphereticx.miusicx
 
 import android.content.Context
+import android.content.res.AssetFileDescriptor
+import android.net.Uri
 import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.MediaPlayer
@@ -25,10 +27,51 @@ internal class LocalPlaybackEngine(
     private val focus = PlaybackAudioFocus(context, attributes, worker, ::onFocusChanged)
     private val audioManager = requireNotNull(context.getSystemService(AudioManager::class.java))
     private val order = PlaybackOrder()
-    private val store = PlaybackStore(context)
+    private val directory by lazy { QueueDirectory(context) }
+    private lateinit var store: PlaybackStore
+    // Reading a queue at cold start must not create a new persistence generation.
+    private var libraryCommandReceived = false
+    private val sleep = SleepTimer()
+    private val stopAfter get() = sleep.songs == 1
+    private fun now() = android.os.SystemClock.elapsedRealtime()
+
+    private fun volume(gain: Float) {
+        player?.setVolume(gain, gain)
+    }
+
+    private fun configureSleep(minutes: Int = 0, songs: Int = 0, fade: Int = 0) {
+        worker.removeCallbacks(sleepTick)
+        sleep.set(now(), minutes, songs, fade)
+        volume(sleep.gain(now(), position, duration))
+        if (sleep.timed || sleep.songs > 0) worker.post(sleepTick)
+        queueRevision++
+    }
+
+    private val sleepTick: Runnable = object : Runnable {
+        override fun run() {
+            updatePlayer {
+                val time = now()
+                if (sleep.timed && sleep.remaining(time) == 0L) {
+                    pausePlayer()
+                    configureSleep()
+                    pause()
+                } else {
+                    val playing = status == PlaybackStatus.PLAYING
+                    val at = if (playing && !seeking) player?.currentPosition ?: position else position
+                    val gain = sleep.gain(time, at, duration)
+                    if (playing && sleep.fade > 0) volume(gain)
+                    if (!playing && sleep.timed) emit(timingOnly = true)
+                    worker.postDelayed(this, if (playing && gain < 1f) 80L else if (playing) 300L else 1000L)
+                }
+            }
+        }
+    }
     private var unregisterCallListener: (() -> Unit)? = null
 
     private var player: MediaPlayer? = null
+    // The ordinary queue, order and store stay in place throughout a preview.
+    private var temporary: PlaybackSnapshot? = null
+    private var checkpoint: PlaybackSnapshot? = null
     private var queue = emptyList<PlaybackTrack>()
     private var publishedQueue = queue
     private var publishedOrder = order.indices
@@ -45,6 +88,8 @@ internal class LocalPlaybackEngine(
     private var error: String? = null
     private var revision = 0L
     private var statisticsRevision = 0L
+    private var pendingMs = 0L
+    private var lastStatsUpdate = 0L
     private var counted = false
     private var startedAt: Int? = null
     private var startedTrack: android.net.Uri? = null
@@ -79,6 +124,7 @@ internal class LocalPlaybackEngine(
     }
 
     private fun restore() {
+        store = PlaybackStore(context, directory.active)
         val grants = context.contentResolver.persistedUriPermissions
             .filter { it.isReadPermission }.map { it.uri }.toSet()
         val saved = store.read(grants) ?: return
@@ -87,7 +133,7 @@ internal class LocalPlaybackEngine(
             context.getSharedPreferences("library_navigation", android.content.Context.MODE_PRIVATE)
             .getBoolean("dynamic", true))
         if (saved.index in queue.indices) {
-            load(saved.index, startWhenReady = false, initialPosition = saved.position)
+            load(saved.index, startWhenReady = false, initialPosition = saved.position, restoring = true)
         } else {
             emit()
         }
@@ -97,8 +143,26 @@ internal class LocalPlaybackEngine(
         worker.post {
             revision = version
             updatePlayer {
+                if (temporary == null && command !is PlaybackCommand.OpenAudio &&
+                    command !is PlaybackCommand.CloseTemporary) libraryCommandReceived = true
+                if (temporary != null && command !is PlaybackCommand.OpenAudio &&
+                    command !is PlaybackCommand.CloseTemporary && command !is PlaybackCommand.Seek &&
+                    command != PlaybackCommand.Pause && command != PlaybackCommand.Resume &&
+                    command != PlaybackCommand.Stop) {
+                    emit()
+                    return@updatePlayer
+                }
                 when (command) {
+                    is PlaybackCommand.OpenAudio -> openAudio(command.uri, command.token)
+                    is PlaybackCommand.CloseTemporary -> {
+                        if (temporary?.uri?.toString() == command.token) finishTemporary() else emit()
+                    }
+                    is PlaybackCommand.Sleep -> {
+                        configureSleep(command.minutes, command.count, command.fade)
+                        emit()
+                    }
                     is PlaybackCommand.PlayQueue -> playQueue(command)
+                    is PlaybackCommand.Edit -> edit(command)
                     is PlaybackCommand.PlayQueued -> playQueued(command)
                     is PlaybackCommand.Append -> {
                         val additions = command.tracks.map { PlaybackTrack.from(it) }
@@ -123,11 +187,12 @@ internal class LocalPlaybackEngine(
                     PlaybackCommand.ClearQueue -> clearQueue()
                     PlaybackCommand.Pause -> pause()
                     PlaybackCommand.Resume -> resume()
-                    PlaybackCommand.Stop -> stop()
+                    PlaybackCommand.Stop -> if (temporary != null) finishTemporary() else stop()
                     PlaybackCommand.Previous -> order.previous(index)?.let { load(it) } ?: emit()
                     PlaybackCommand.Next -> order.next(index, false, ::sameSong)?.let { load(it) } ?: emit()
                     is PlaybackCommand.Seek -> seek(command.milliseconds)
-                    is PlaybackCommand.ForgetTree -> forgetTree(command.uri)
+                    is PlaybackCommand.ForgetTree -> forgetTracks { it.tree.toString() == command.uri }
+                    is PlaybackCommand.ForgetSong -> forgetTracks { it.uri.toString() == command.uri }
                     PlaybackCommand.CycleRepeat -> {
                         order.repeat = when (order.repeat) {
                             RepeatMode.OFF -> RepeatMode.ALL
@@ -177,6 +242,53 @@ internal class LocalPlaybackEngine(
         }
     }
 
+    private fun edit(command: PlaybackCommand.Edit) {
+        if (queueRevision != command.revision) return emit()
+        val from = command.from
+        val to = command.to
+        when (command.action) {
+            "move" -> if (from in order.indices.indices && to in order.indices.indices) order.move(from, to, index)
+            "remove" -> {
+                val removed = order.indices.getOrNull(from)
+                if (removed != null && removed != index) {
+                    val keep = queue.indices.filter { it != removed }
+                    val mapping = keep.withIndex().associate { (new, old) -> old to new }
+                    queue = keep.map { queue[it] }
+                    order.remap(mapping)
+                    index = mapping[index] ?: -1
+                }
+            }
+            "stopAfter" -> configureSleep(songs = if (stopAfter) 0 else 1)
+            "create" -> {
+                val id = java.util.UUID.randomUUID().toString()
+                PlaybackStore(context, id).save(queue, order, index, position, synchronous = true)
+                directory.update("create", id, command.name)
+            }
+            "select" -> if (command.id in directory.names && command.id != directory.active) {
+                pausePlayer()
+                releaseFocus()
+                store.save(queue, order, index, position, synchronous = true)
+                releasePlayer()
+                directory.update("select", command.id, "")
+                queue = emptyList()
+                index = -1
+                status = PlaybackStatus.IDLE
+                error = null
+                position = 0
+                duration = 0
+                order.reset(0, -1, false)
+                if (sleep.songs > 0) configureSleep()
+                queueRevision++
+                restore()
+                if (index < 0) emit()
+                return
+            }
+            "delete", "rename" -> directory.update(command.action, command.id, command.name)
+        }
+        if (command.action != "move" && command.action != "remove") queueRevision++
+        emit()
+    }
+
     private fun clearQueue() {
         val current = queue.getOrNull(index)
         if (current != null && queue.size > 1) {
@@ -187,8 +299,56 @@ internal class LocalPlaybackEngine(
         emit()
     }
 
-    private fun load(selected: Int, startWhenReady: Boolean = true, initialPosition: Int = 0) {
+    private fun openAudio(uri: Uri, token: Uri) {
+        if (temporary == null) {
+            val prior = status
+            pausePlayer()
+            worker.removeCallbacks(sleepTick)
+            checkpoint = lastSnapshot.copy(position = position, status = prior, duration = duration)
+            if (prior == PlaybackStatus.PLAYING) store.save(queue, order, index, position, synchronous = true)
+        }
         releasePlayer()
+        releaseFocus()
+        temporary = PlaybackSnapshot(temporary = true, uri = token)
+        position = 0
+        duration = 0
+        error = null
+        status = PlaybackStatus.LOADING
+        autoplay = !callActive
+        TemporaryAudio.open(context, uri).use { source ->
+            temporary = TemporaryAudio.describe(context, uri, source, token)
+            duration = requireNotNull(temporary).duration
+            emit()
+            prepare(source, duration)
+        }
+    }
+
+    private fun finishTemporary(failed: Boolean = false) {
+        val saved = checkpoint ?: return
+        releasePlayer()
+        releaseFocus()
+        temporary = null
+        checkpoint = null
+        if (failed) main.post {
+            android.widget.Toast.makeText(context, "No se pudo abrir el audio.", android.widget.Toast.LENGTH_SHORT).show()
+        }
+        if (sleep.timed || sleep.songs > 0) worker.post(sleepTick)
+        if (saved.status in setOf(PlaybackStatus.PLAYING, PlaybackStatus.PAUSED, PlaybackStatus.LOADING)
+            && index in queue.indices) {
+            load(index, startWhenReady = false, initialPosition = saved.position, restoring = true)
+        } else {
+            status = saved.status
+            position = saved.position
+            duration = saved.duration
+            error = saved.error
+            emit()
+        }
+    }
+
+    private fun load(selected: Int, startWhenReady: Boolean = true, initialPosition: Int = 0, restoring: Boolean = false) {
+        releasePlayer()
+
+        if (!restoring) store.session = java.util.UUID.randomUUID().toString()
         val track = queue[selected]
         index = selected
         position = initialPosition
@@ -198,6 +358,16 @@ internal class LocalPlaybackEngine(
         autoplay = startWhenReady && !resumeOnFocusGain && !callActive
         emit()
 
+        val hasGrant = context.contentResolver.persistedUriPermissions.any {
+            it.isReadPermission && it.uri == track.tree
+        }
+        if (!hasGrant) throw SecurityException()
+        checkNotNull(context.contentResolver.openAssetFileDescriptor(track.uri, "r")).use {
+            prepare(it, track.duration)
+        }
+    }
+
+    private fun prepare(source: AssetFileDescriptor, fallbackDuration: Int) {
         val active = MediaPlayer()
         player = active
         active.setWakeMode(context, PowerManager.PARTIAL_WAKE_LOCK)
@@ -205,7 +375,7 @@ internal class LocalPlaybackEngine(
         active.setOnPreparedListener { prepared ->
             if (player !== prepared) return@setOnPreparedListener
             updatePlayer {
-                duration = prepared.duration.takeIf { it > 0 } ?: track.duration
+                duration = prepared.duration.takeIf { it > 0 } ?: fallbackDuration
                 status = PlaybackStatus.PAUSED
                 if (position > 0 && duration > 0) {
                     position = position.coerceAtMost(duration)
@@ -216,10 +386,16 @@ internal class LocalPlaybackEngine(
             }
         }
         active.setOnCompletionListener { completed ->
-            if (player !== completed) return@setOnCompletionListener
+            if (player !== completed || status == PlaybackStatus.COMPLETED) return@setOnCompletionListener
             updatePlayer {
-                if (status == PlaybackStatus.PLAYING && !seeking) confirmPlayback(completed.currentPosition)
-                val next = if (status == PlaybackStatus.PLAYING || resumeOnFocusGain) {
+                if (temporary != null) {
+                    finishTemporary()
+                    return@updatePlayer
+                }
+                if (status == PlaybackStatus.PLAYING && !seeking) confirmPlayback(completed.currentPosition, true)
+                val stopHere = sleep.complete()
+                if (stopHere) configureSleep()
+                val next = if (!stopHere && (status == PlaybackStatus.PLAYING || resumeOnFocusGain)) {
                     order.next(index, true, ::sameSong)
                 } else {
                     null
@@ -230,6 +406,7 @@ internal class LocalPlaybackEngine(
                     releaseFocus()
                     worker.removeCallbacks(ticker)
                     seeking = false
+                    if (sleep.songs > 0) configureSleep()
                     position = duration
                     status = PlaybackStatus.COMPLETED
                     emit()
@@ -241,21 +418,16 @@ internal class LocalPlaybackEngine(
             updatePlayer {
                 seeking = false
                 position = moved.currentPosition
-                if (!counted && startedAt != null) startedAt = position
+                startedAt = position
                 emit()
             }
         }
         active.setOnErrorListener { failed, _, _ ->
-            if (player === failed) fail("playback_failed")
+            if (player === failed) updatePlayer { fail("playback_failed") }
             true
         }
 
-        val hasGrant = context.contentResolver.persistedUriPermissions.any {
-            it.isReadPermission && it.uri == track.tree
-        }
-        if (!hasGrant) throw SecurityException()
-        val source = checkNotNull(context.contentResolver.openAssetFileDescriptor(track.uri, "r"))
-        source.use { active.setDataSource(it) }
+        active.setDataSource(source)
         active.prepareAsync()
     }
 
@@ -274,10 +446,9 @@ internal class LocalPlaybackEngine(
             return
         }
         error = null
-        if (!counted) {
-            startedAt = active.currentPosition
-            startedTrack = queue.getOrNull(index)?.uri
-        }
+        startedAt = active.currentPosition
+        startedTrack = if (temporary == null) queue.getOrNull(index)?.uri else null
+        volume(if (temporary == null) sleep.gain(now(), startedAt ?: position, duration) else 1f)
         active.start()
         status = PlaybackStatus.PLAYING
         emit()
@@ -299,19 +470,28 @@ internal class LocalPlaybackEngine(
         active.pause()
         if (!seeking) {
             position = active.currentPosition
-            confirmPlayback(position)
+            confirmPlayback(position, true)
         }
         worker.removeCallbacks(ticker)
         status = PlaybackStatus.PAUSED
     }
 
-    private fun confirmPlayback(position: Int) {
-        val start = startedAt ?: return
-        if (counted || position <= start) return
+    private fun confirmPlayback(position: Int, flush: Boolean = false) {
         val uri = startedTrack ?: return
-        if (runCatching { LibraryActivityStore.of(context).record(uri) }.isSuccess) {
+        val start = startedAt ?: return
+        startedAt = position
+        pendingMs += (position - start).coerceAtLeast(0)
+        if (pendingMs == 0L || (counted && !flush && pendingMs < 5000)) return
+        if (runCatching { LibraryActivityStore.of(context).record(uri, store.session, pendingMs) }.isSuccess) {
+            pendingMs = 0
+            // The UI snapshot includes every track. Persist often, refresh the full
+            // library on transitions and at most once per minute while playing.
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (!counted || flush || now - lastStatsUpdate >= 60_000) {
+                statisticsRevision++
+                lastStatsUpdate = now
+            }
             counted = true
-            statisticsRevision++
         }
     }
 
@@ -372,7 +552,7 @@ internal class LocalPlaybackEngine(
         }
         when (status) {
             PlaybackStatus.PAUSED -> {
-                if (index in queue.indices && duration > 0 && position >= duration) load(index)
+                if (temporary == null && index in queue.indices && duration > 0 && position >= duration) load(index)
                 else player?.let { start(it) } ?: emit()
             }
             PlaybackStatus.STOPPED, PlaybackStatus.COMPLETED, PlaybackStatus.ERROR ->
@@ -386,6 +566,7 @@ internal class LocalPlaybackEngine(
     }
 
     private fun stop() {
+        configureSleep()
         if (index !in queue.indices) {
             emit()
             return
@@ -404,6 +585,7 @@ internal class LocalPlaybackEngine(
             emit()
             return
         }
+        if (!seeking && status == PlaybackStatus.PLAYING) confirmPlayback(active.currentPosition, true)
         position = milliseconds.coerceIn(0, duration)
         seekTo(active, position)
         seeking = true
@@ -431,6 +613,10 @@ internal class LocalPlaybackEngine(
     }
 
     private fun fail(code: String) {
+        if (temporary != null) {
+            try { finishTemporary(failed = true) } catch (_: Exception) { fail("playback_failed") }
+            return
+        }
         releasePlayer()
         releaseFocus()
         position = 0
@@ -445,8 +631,9 @@ internal class LocalPlaybackEngine(
         autoplay = false
         val active = player
         if (active != null && status == PlaybackStatus.PLAYING && !seeking) {
-            runCatching { confirmPlayback(active.currentPosition) }
+            runCatching { confirmPlayback(active.currentPosition, true) }
         }
+        pendingMs = 0L
         counted = false
         startedAt = null
         startedTrack = null
@@ -462,15 +649,23 @@ internal class LocalPlaybackEngine(
                     mapOf("title" to it.title, "artist" to it.artist, "uri" to it.uri.toString())
                 }
             }
-            val snapshot = mapOf("revision" to queueRevision, "entries" to entries)
+            val snapshot = mapOf("revision" to queueRevision, "entries" to entries,
+                "names" to directory.names.toMap(), "current" to directory.active, "stopAfter" to stopAfter)
             main.post { callback(snapshot) }
         }
     }
 
     private fun emit(timingOnly: Boolean = false) {
-        runCatching { store.save(queue, order, index, position, timingOnly) }
+        temporary?.let {
+            val snapshot = it.copy(revision = revision, status = status, position = position,
+                duration = duration, error = error, awaitingFocus = resumeOnFocusGain,
+                queueRevision = queueRevision, statisticsRevision = statisticsRevision)
+            main.post { onState(snapshot, timingOnly) }
+            return
+        }
+        if (libraryCommandReceived) runCatching { store.save(queue, order, index, position, timingOnly) }
         if (timingOnly) {
-            val tick = lastSnapshot.copy(position = position, revision = revision, statisticsRevision = statisticsRevision)
+            val tick = lastSnapshot.copy(sleepMs = sleep.remaining(now()), position = position, revision = revision, statisticsRevision = statisticsRevision)
             main.post { onState(tick, true) }
             return
         }
@@ -500,6 +695,7 @@ internal class LocalPlaybackEngine(
             shuffled = order.shuffled,
             position = position,
             duration = duration,
+            sleepMs = sleep.remaining(now()), sleepSongs = sleep.songs, sleepFade = sleep.fade,
             awaitingFocus = resumeOnFocusGain,
             error = error,
         )
@@ -507,10 +703,10 @@ internal class LocalPlaybackEngine(
         main.post { onState(snapshot, false) }
     }
 
-    private fun forgetTree(uri: String) {
+    private fun forgetTracks(matches: (PlaybackTrack) -> Boolean) {
         val activeTrack = queue.getOrNull(index)
         if (activeTrack != null) {
-            val remaining = queue.indices.filter { queue[it].tree.toString() != uri }
+            val remaining = queue.indices.filter { !matches(queue[it]) }
             val remap = remaining.withIndex().associate { (newIndex, oldIndex) -> oldIndex to newIndex }
             queue = remaining.map { queue[it] }
             order.remap(remap)
@@ -542,7 +738,7 @@ internal class LocalPlaybackEngine(
                 runCatching { player?.currentPosition }.getOrNull()?.let { position = it }
             }
             try {
-                store.save(queue, order, index, position, synchronous = true)
+                if (temporary == null && libraryCommandReceived) store.save(queue, order, index, position, synchronous = true)
             } finally {
                 releasePlayer()
                 releaseFocus()

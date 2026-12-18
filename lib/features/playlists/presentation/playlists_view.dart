@@ -47,10 +47,61 @@ class PlaylistsView extends StatelessWidget {
     );
   }
 
-  Future<void> _create(BuildContext context) async {
-    final name = await askPlaylistName(context, title: 'Crear nueva lista');
+  Future<void> _options(BuildContext context) async {
+    final choice = await showInfernoPanel<String>(
+      context,
+      builder: (ctx) => ListView(
+        shrinkWrap: true,
+        children: [
+          InfernoMenuLabel(
+            LucideIcons.sparkles,
+            'Crear lista inteligente',
+            onTap: () => Navigator.pop(ctx, 'rule'),
+          ),
+          InfernoMenuLabel(
+            LucideIcons.folder,
+            'Importar M3U o M3U8',
+            onTap: () => Navigator.pop(ctx, 'import'),
+          ),
+        ],
+      ),
+    );
+    if (choice == null || !context.mounted) return;
+    if (choice == 'rule') {
+      final rule = await _askRule(context);
+      if (rule != null && context.mounted) await _create(context, rule);
+      return;
+    }
+    try {
+      final imported = await playlists.importFile();
+      if (imported == null || !context.mounted) return;
+      _open(context, imported.id);
+      if (imported.missing > 0) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              '${imported.missing} referencias sin localizar. Se conservaron en la lista.',
+            ),
+          ),
+        );
+      }
+    } on Exception {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'No se pudo importar. Elige un M3U en UTF-8 de hasta 8 MB.',
+            ),
+          ),
+        );
+      }
+    }
+  }
+
+  Future<void> _create(BuildContext context, [SmartRule? rule]) async {
+    final name = await askCollectionName(context, title: 'Crear nueva lista');
     if (name == null || !context.mounted) return;
-    final id = await playlists.create(name);
+    final id = await playlists.create(name, rule: rule);
     if (id != null && context.mounted) _open(context, id);
   }
 
@@ -58,7 +109,10 @@ class PlaylistsView extends StatelessWidget {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: playlists,
     builder: (context, child) {
-      final lists = playlists.lists;
+      final lists = [
+        for (final star in [true, false])
+          ...playlists.lists.where((l) => l.favorite == star),
+      ];
       final available = {
         for (final track in library.result?.tracks ?? const <LocalTrack>[])
           track.id: track,
@@ -66,6 +120,7 @@ class PlaylistsView extends StatelessWidget {
       return InfernoWidth(
         child: CustomScrollView(
           key: const PageStorageKey('playlists'),
+          physics: const AlwaysScrollableScrollPhysics(),
           slivers: [
             SliverToBoxAdapter(
               child: CollectionHeader(
@@ -101,8 +156,12 @@ class PlaylistsView extends StatelessWidget {
                         ),
                       ),
                       title: const Text('Crear nueva lista'),
-                      subtitle: const Text('Organiza tus canciones favoritas'),
-                      trailing: const Icon(LucideIcons.chevronRight, size: 18),
+                      subtitle: const Text('Manual · Inteligente · M3U'),
+                      trailing: IconButton(
+                        tooltip: 'Listas inteligentes e importación',
+                        icon: const Icon(LucideIcons.ellipsisVertical),
+                        onPressed: () => _options(context),
+                      ),
                       enabled: !playlists.busy,
                       onTap: playlists.busy ? null : () => _create(context),
                     ),
@@ -173,7 +232,13 @@ class PlaylistsView extends StatelessWidget {
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                         ),
-                        subtitle: Text(songCount(list.trackIds.length)),
+                        subtitle: Text(
+                          [
+                            if (list.favorite) 'Favorita',
+                            if (list.rule != null) 'Inteligente',
+                            songCount(list.trackIds.length),
+                          ].join(' · '),
+                        ),
                         trailing: _PlaylistMenu(
                           list: list,
                           enabled: !playlists.busy,
@@ -195,7 +260,7 @@ class PlaylistsView extends StatelessWidget {
   );
 }
 
-enum _ListAction { addTracks, rename, delete }
+enum _ListAction { favorite, rule, export, addTracks, rename, delete }
 
 class _PlaylistMenu extends StatelessWidget {
   final LocalPlaylist? list;
@@ -221,6 +286,22 @@ class _PlaylistMenu extends StatelessWidget {
     ),
     onSelected: onSelected,
     options: (ctx) => [
+      InfernoMenuLabel(
+        LucideIcons.heart,
+        list?.favorite == true ? 'Quitar de favoritas' : 'Marcar como favorita',
+        onTap: () => Navigator.pop(ctx, _ListAction.favorite),
+      ),
+      if (list?.rule != null)
+        InfernoMenuLabel(
+          LucideIcons.sparkles,
+          'Editar reglas',
+          onTap: () => Navigator.pop(ctx, _ListAction.rule),
+        ),
+      InfernoMenuLabel(
+        LucideIcons.share,
+        'Exportar lista',
+        onTap: () => Navigator.pop(ctx, _ListAction.export),
+      ),
       if (addTracks case final canAdd?)
         InfernoMenuLabel(
           LucideIcons.listPlus,
@@ -250,8 +331,46 @@ Future<bool> _editPlaylist(
   LocalPlaylist list,
   _ListAction action,
 ) async {
+  if (action == _ListAction.favorite) {
+    await playlists.favorite(list);
+    return false;
+  }
+  if (action == _ListAction.rule) {
+    final rule = await _askRule(context, list.rule!);
+    if (rule != null) await playlists.changeRule(list, rule);
+    return false;
+  }
+  if (action == _ListAction.export) {
+    final extension = await showInfernoPanel<String>(
+      context,
+      builder: (ctx) => ListView(
+        shrinkWrap: true,
+        children: [
+          for (final ext in ['m3u8', 'm3u'])
+            InfernoMenuLabel(
+              LucideIcons.listMusic,
+              '${ext.toUpperCase()} · UTF-8',
+              onTap: () => Navigator.pop(ctx, ext),
+            ),
+        ],
+      ),
+    );
+    if (extension == null) return false;
+    String message;
+    try {
+      if (await playlists.exportFile(list, extension) != true) return false;
+      message = 'Lista exportada';
+    } on Exception {
+      message = 'No se pudo guardar la lista.';
+    }
+    if (context.mounted) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(message)));
+    }
+    return false;
+  }
   if (action == _ListAction.rename) {
-    final name = await askPlaylistName(
+    final name = await askCollectionName(
       context,
       title: 'Renombrar lista',
       initial: list.name,
@@ -328,23 +447,44 @@ class PlaylistDetail extends StatelessWidget {
       final list = playlists.find(id);
       final libraryTracks = library.result?.tracks ?? const <LocalTrack>[];
       final available = {for (final track in libraryTracks) track.id: track};
-      final playable =
-          list?.trackIds.map((item) => available[item]).nonNulls.toList() ??
-          const <LocalTrack>[];
+      final playable = <LocalTrack>[];
+      final positions = <int>[];
+      for (final id in list?.trackIds ?? const <String>[]) {
+        positions.add(playable.length);
+        if (available[id] case final track?) playable.add(track);
+      }
+      final occurrences = <String, int>{};
+      final keys = [
+        for (final trackId in list?.trackIds ?? const <String>[])
+          ValueKey((
+            trackId,
+            occurrences.update(trackId, (n) => n + 1, ifAbsent: () => 0),
+          )),
+      ];
       final editing = list != null && !playlists.busy;
       return Scaffold(
         appBar: AppBar(
           actions: [
+            TrackSelectionButton(
+              playback,
+              () => playable,
+              enabled: playable.isNotEmpty,
+            ),
             if (onSearch != null)
               IconButton(
                 tooltip: 'Buscar música',
-                onPressed: () => playback.browseTracks!(playable, {}),
+                onPressed: () => playback.browseTracks!(
+                  playable,
+                  {},
+                  hidePlayback: true,
+                  hideSelection: true,
+                ),
                 icon: const Icon(LucideIcons.search),
               ),
             _PlaylistMenu(
               list: list,
               enabled: editing,
-              addTracks: !library.busy,
+              addTracks: list?.rule == null ? !library.busy : null,
               onSelected: (action) async {
                 if (list == null) return;
                 if (action == _ListAction.addTracks) {
@@ -375,7 +515,7 @@ class PlaylistDetail extends StatelessWidget {
                           coverAlignment: Alignment.center,
                           title: list.name,
                           subtitle: [
-                            'Lista',
+                            list.rule == null ? 'Lista' : 'Lista inteligente',
                             songCount(list.trackIds.length),
                             if (playable.length == list.trackIds.length)
                               ?collectionDuration(playable),
@@ -404,6 +544,15 @@ class PlaylistDetail extends StatelessWidget {
                             semanticsLabel: 'Actualizando canciones',
                           ),
                         ),
+                      if (playable.length < list.trackIds.length)
+                        SliverToBoxAdapter(
+                          child: Padding(
+                            padding: const EdgeInsets.all(16),
+                            child: Text(
+                              '${list.trackIds.length - playable.length} referencias sin localizar',
+                            ),
+                          ),
+                        ),
                       if (list.trackIds.isEmpty)
                         const SliverToBoxAdapter(
                           child: Padding(
@@ -430,10 +579,25 @@ class PlaylistDetail extends StatelessWidget {
                           itemBuilder: (context, index) {
                             final trackId = list.trackIds[index];
                             final track = available[trackId];
+                            if (track == null &&
+                                trackId.startsWith('missing:')) {
+                              return ListTile(
+                                key: keys[index],
+                                title: Text(trackId.substring(8)),
+                                subtitle: const Text('Sin localizar'),
+                                trailing: IconButton(
+                                  tooltip: 'Quitar referencia',
+                                  onPressed: editing
+                                      ? () => playlists.removeAt(id, index)
+                                      : null,
+                                  icon: const Icon(LucideIcons.x),
+                                ),
+                              );
+                            }
                             return LibraryTrackTile(
                               scope: playable,
                               player: playback,
-                              key: ValueKey(trackId),
+                              key: keys[index],
                               track: track,
                               artwork: track == null
                                   ? null
@@ -442,35 +606,44 @@ class PlaylistDetail extends StatelessWidget {
                                   ? null
                                   : () => playback.playQueue(
                                       playable,
-                                      playable.indexOf(track),
+                                      positions[index],
                                       shuffled: false,
                                     ),
-                              trailing: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  ReorderableDragStartListener(
-                                    index: index,
-                                    enabled: editing,
-                                    child: const Tooltip(
-                                      message:
-                                          'Arrastrar para cambiar el orden',
-                                      child: SizedBox(
-                                        width: 48,
-                                        height: 48,
-                                        child: Icon(LucideIcons.gripVertical),
-                                      ),
+                              trailing: list.rule != null
+                                  ? null
+                                  : Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        ReorderableDragStartListener(
+                                          index: index,
+                                          enabled: editing,
+                                          child: const Tooltip(
+                                            message: 'Arrastrar para cambiar el orden',
+                                            child: SizedBox(
+                                              width: 48,
+                                              height: 48,
+                                              child: Icon(
+                                                LucideIcons.gripVertical,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                        IconButton(
+                                          tooltip:
+                                              'Quitar ${track?.title ?? 'canción'} de la lista',
+                                          onPressed: editing
+                                              ? () => playlists.removeAt(
+                                                  id,
+                                                  index,
+                                                )
+                                              : null,
+                                          icon: const Icon(
+                                            LucideIcons.x,
+                                            size: 19,
+                                          ),
+                                        ),
+                                      ],
                                     ),
-                                  ),
-                                  IconButton(
-                                    tooltip:
-                                        'Quitar ${track?.title ?? 'canción'} de la lista',
-                                    onPressed: editing
-                                        ? () => playlists.remove(id, trackId)
-                                        : null,
-                                    icon: const Icon(LucideIcons.x, size: 19),
-                                  ),
-                                ],
-                              ),
                             );
                           },
                         ),
@@ -567,6 +740,13 @@ class _TrackPickerState extends State<_TrackPicker> {
                         itemBuilder: (_, index) {
                           final track = matches[index];
                           return CheckboxListTile(
+                            secondary: CollectionCover(
+                              artwork: widget.playback.libraryArtwork.track(
+                                track.uri,
+                              ),
+                              size: 42,
+                              radius: 7,
+                            ),
                             value: _selected.contains(track.id),
                             title: Text(
                               track.title ?? 'Sin título',
@@ -595,43 +775,74 @@ class _TrackPickerState extends State<_TrackPicker> {
   }
 }
 
-Future<String?> askPlaylistName(
-  BuildContext context, {
-  required String title,
-  String initial = '',
-}) {
-  var name = initial;
-  return showDialog<String>(
-    context: context,
-    builder: (context) => StatefulBuilder(
-      builder: (context, update) {
-        void submit(String value) {
-          if (value.trim().isNotEmpty) Navigator.pop(context, value.trim());
-        }
-
-        return AlertDialog(
-          title: Text(title),
-          content: TextFormField(
-            initialValue: initial,
-            autofocus: true,
-            maxLength: 80,
-            textInputAction: TextInputAction.done,
-            decoration: const InputDecoration(labelText: 'Nombre'),
-            onChanged: (value) => update(() => name = value),
-            onFieldSubmitted: submit,
+Future<SmartRule?> _askRule(
+  BuildContext context, [
+  SmartRule rule = const SmartRule(minimum: 1),
+]) {
+  var never = rule.never, favorites = rule.favorites;
+  var days = rule.days, minimum = rule.minimum;
+  return showInfernoPanel<SmartRule>(
+    context,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, update) => ListView(
+        shrinkWrap: true,
+        children: [
+          const InfernoPanelTitle(
+            'Reglas de la lista',
+            subtitle: 'Se aplican todas las condiciones.',
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('Cancelar'),
+          SwitchListTile(
+            title: const Text('Solo favoritas'),
+            value: favorites,
+            onChanged: (v) => update(() => favorites = v),
+          ),
+          SwitchListTile(
+            title: const Text('Nunca escuchadas'),
+            value: never,
+            onChanged: (v) => update(() => never = v),
+          ),
+          if (!never) ...[
+            const Text('Reproducciones mínimas'),
+            Wrap(
+              spacing: 8,
+              children: [
+                for (final n in [0, 1, 5, 10, 25])
+                  ChoiceChip(
+                    label: Text('$n'),
+                    selected: n == minimum,
+                    onSelected: (_) => update(() => minimum = n),
+                  ),
+              ],
             ),
-            FilledButton(
-              onPressed: name.trim().isEmpty ? null : () => submit(name),
-              child: const Text('Guardar'),
+            const SizedBox(height: 12),
+            const Text('Última escucha'),
+            Wrap(
+              spacing: 8,
+              children: [
+                for (final d in [0, 7, 30, 90])
+                  ChoiceChip(
+                    label: Text(d == 0 ? 'Cualquiera' : '$d días'),
+                    selected: d == days,
+                    onSelected: (_) => update(() => days = d),
+                  ),
+              ],
             ),
           ],
-        );
-      },
+          const SizedBox(height: 12),
+          FilledButton(
+            onPressed: () => Navigator.pop(
+              ctx,
+              SmartRule(
+                minimum: minimum,
+                days: days,
+                favorites: favorites,
+                never: never,
+              ),
+            ),
+            child: const Text('Aplicar reglas'),
+          ),
+        ],
+      ),
     ),
   );
 }

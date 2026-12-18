@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import '../../library/domain/local_track.dart';
 
 typedef AlbumKey = ({String title, String artist});
@@ -9,6 +11,9 @@ class MusicAlbum {
   final String title;
   final String? artist;
   final List<LocalTrack> tracks;
+
+  static String favoriteId(AlbumKey key) =>
+      'album:${jsonEncode([key.title, key.artist])}';
 
   static AlbumKey? keyFor(LocalTrack track) {
     final title = track.album?.trim();

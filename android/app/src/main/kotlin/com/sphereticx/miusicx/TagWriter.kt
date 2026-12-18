@@ -82,7 +82,7 @@ internal object TagWriter {
         val total=old.size
         val h=old.copyOf(10)
         val v=h[3].toInt()
-        val fields=mapOf("title" to "TIT2","artist" to "TPE1","album" to "TALB","albumArtist" to "TPE2","year" to (if(v==3)"TYER" else "TDRC"),"trackNumber" to "TRCK","discNumber" to "TPOS","genre" to "TCON","composer" to "TCOM")
+        val fields=mapOf("title" to "TIT2","artist" to "TPE1","album" to "TALB","albumArtist" to "TPE2","year" to (if(v==3)"TYER" else "TDRC"),"trackNumber" to "TRCK","discNumber" to "TPOS","genre" to "TCON","composer" to "TCOM","isrc" to "TSRC")
         val changes=values.mapKeys{fields.getValue(it.key)}
         val out=ByteArrayOutputStream()
         out.write(h)

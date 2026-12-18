@@ -49,20 +49,22 @@ internal class PlaybackArtwork(
         if (value == null) send(null) else executor.execute { send(value) }
     }
 
-    fun select(source: Uri?) {
+    fun select(source: Uri?, temporary: Boolean = false, embedded: ByteArray? = null) {
         if (uri == source) return
         preload(null)
         uri = source
         image = null
-        pending = source != null
+        pending = source != null && (!temporary || embedded != null)
         val request = ++selection
         task?.cancel(true)
-        task = if (source == null) null else executor.submit {
+        task = if (source == null || !pending) null else executor.submit {
             val decoded = runCatching {
-                val stamp = readStamp(context, source) ?: ArtworkStamp(0, -1)
-                val player = cover(context, source, PLAYER_SIDE, stamp)
+                val stamp = if (temporary) ArtworkStamp(0, -1) else readStamp(context, source) ?: ArtworkStamp(0, -1)
+                val player = if (temporary) {
+                    embedded?.let { detailedThumbnail(it, PLAYER_SIDE) }?.let { CachedArtwork(it, null, readPalette(it)) }
+                } else cover(context, source, PLAYER_SIDE, stamp)
                 val small = player?.bytes?.let { large ->
-                    val bytes = if (stamp.reliable) cover(context, source, SESSION_SIDE, stamp)?.bytes
+                    val bytes = if (!temporary && stamp.reliable) cover(context, source, SESSION_SIDE, stamp)?.bytes
                         else detailedThumbnail(large, SESSION_SIDE)
                     bytes?.let { data ->
                         BitmapFactory.decodeByteArray(data, 0, data.size)?.let { Thumbnail(it, data) }
@@ -114,6 +116,10 @@ internal class PlaybackArtwork(
                 .mapNotNull { key -> retriever.extractMetadata(key)?.trim()?.take(4)?.toIntOrNull() }
                 .firstOrNull { it in 1000..9999 }
 
+        fun shareCover(context: Context, source: Uri): ByteArray? =
+            runCatching { withRetriever(context, source) { it.embeddedPicture } }.getOrNull()
+                ?: cover(context, source, PLAYER_SIDE)?.bytes
+
         fun listThumbnail(context: Context, source: Uri, sharp: Boolean, stamp: ArtworkStamp?): ByteArray? =
             cover(context, source, if (sharp) DETAIL_SIDE else LIST_SIDE, stamp)?.bytes
 
@@ -126,8 +132,8 @@ internal class PlaybackArtwork(
                 val custom = ResourceCache.digest("custom:$version")
                 cache.read(custom, side)?.let { return it }
                 SongFiles.cover(context,source)?.let { data ->
-                    val bytes = if (side >= 600) data else detailedThumbnail(data,side) ?: return null
-                    val image = CachedArtwork(bytes,null,if(side==PLAYER_SIDE) readPalette(data) else emptyList())
+                    val bytes = detailedThumbnail(data,side) ?: return null
+                    val image = CachedArtwork(bytes,null,if(side==PLAYER_SIDE) readPalette(bytes) else emptyList())
                     if (version == SongFiles.artVersion(context,source)) cache.write(custom,side,image)
                     return image
                 }

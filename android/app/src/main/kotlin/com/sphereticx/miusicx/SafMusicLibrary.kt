@@ -19,9 +19,15 @@ internal class SafMusicLibrary(
     private val folderKey = "saf_folders"
     private val readFlag = Intent.FLAG_GRANT_READ_URI_PERMISSION
     private val metadata = LibraryTagCache(context)
-    private var availableIds: Set<String> = emptySet()
+    private data class Stamp(
+        val root: Uri, val path: List<String>, val name: String?, val modified: Long, val size: Long,
+    )
 
-    fun activity() = LibraryActivityStore.of(context).snapshot(availableIds)
+    // Confined to MusicLibraryChannel's serial worker. Only advance after a successful scan.
+    private var index: Map<String, Stamp> = emptyMap()
+    private var revision = 0
+
+    fun activity() = LibraryActivityStore.of(context).snapshot(index.keys)
 
     private fun selectedFolders() = preferences.getStringSet(folderKey, emptySet()).orEmpty()
 
@@ -46,8 +52,10 @@ internal class SafMusicLibrary(
         check(preferences.edit().putStringSet(folderKey, selected - value).commit())
     }
 
-    fun scan(): Map<String, Any> {
+    fun scan(previous: Int? = null): Map<String, Any> {
         metadata.load()
+        val incremental = previous != null && previous == revision && revision != 0
+        val next = HashMap<String, Stamp>()
         val readable = readableTrees()
         val tracks = linkedMapOf<String, Map<String, Any?>>()
         val folders = selectedFolders().sorted().map { selected ->
@@ -59,23 +67,37 @@ internal class SafMusicLibrary(
             if (tree in readable) {
                 try {
                     name = folderName(tree, root) ?: name
-                    status = if (scanTree(tree, root, tracks)) "ready" else "partial"
+                    status = if (scanTree(tree, root, tracks, next, incremental)) "ready" else "partial"
                 } catch (_: Exception) {
                     cancellation.throwIfCanceled()
                 }
             }
             mapOf("uri" to selected, "name" to name, "status" to status)
         }
-        // A temporary permission/provider failure must not evict a whole folder.
-        if (folders.all { it["status"] == "ready" }) metadata.retain(tracks.keys)
-        availableIds = tracks.keys.toHashSet()
-        val activity = runCatching { LibraryActivityStore.of(context).scanSnapshot(availableIds) }.getOrNull()
-        return mapOf(
-            "folders" to folders,
-            "activity" to (activity ?: emptyMap<String, Any>()),
-            "tracks" to tracks.values.map { (it["title"] as? String).orEmpty().lowercase(Locale.ROOT) to it }
-                .sortedBy { it.first }.map { it.second },
-        )
+        val complete = folders.all { it["status"] == "ready" }
+        // Never interpret a provider failure as a deletion during pull-to-refresh.
+        if (previous != null && !complete) throw SecurityException()
+        val removed = if (incremental) index.keys.filterNot(next::containsKey) else emptyList()
+        val added = if (incremental) next.keys.filterNot(index::containsKey).toSet() else next.keys
+        val activity = if (incremental && removed.isEmpty() && added.isEmpty()) {
+            null
+        } else {
+            val store = LibraryActivityStore.of(context)
+            if (incremental) store.scanSnapshot(added, complete = false, removed = removed)
+            else if (previous != null) store.scanSnapshot(next.keys, complete)
+            else runCatching { store.scanSnapshot(next.keys, complete) }.getOrNull()
+        }
+        if (complete) metadata.retain(next.keys)
+        index = next
+        revision++
+        return buildMap {
+            put("revision", revision)
+            put("folders", folders)
+            if (incremental) put("removed", removed)
+            if (activity != null) put("activity", activity)
+            put("tracks", tracks.values.map { (it["title"] as? String).orEmpty().lowercase(Locale.ROOT) to it }
+                .sortedBy { it.first }.map { it.second })
+        }
     }
 
     fun saveTagCache() = metadata.save()
@@ -89,7 +111,10 @@ internal class SafMusicLibrary(
             }
     }
 
-    private fun scanTree(tree: Uri, root: String, tracks: MutableMap<String, Map<String, Any?>>): Boolean {
+    private fun scanTree(
+        tree: Uri, root: String, tracks: MutableMap<String, Map<String, Any?>>,
+        next: MutableMap<String, Stamp>, incremental: Boolean,
+    ): Boolean {
         val pending = ArrayDeque<Pair<String, List<String>>>()
         pending.add(root to emptyList())
         val visited = hashSetOf<String>()
@@ -114,12 +139,18 @@ internal class SafMusicLibrary(
                 } else if (child.isAudio && !child.isVirtual) {
                     // Document IDs identify files across overlapping grants from the same provider.
                     val id = DocumentsContract.buildDocumentUri(requireNotNull(tree.authority), child.id).toString()
-                    if (id in tracks) continue
+                    if (id in next) continue
+                    val stamp = Stamp(tree, path, child.name, child.modified, child.size)
+                    if (incremental && stamp == index[id] && metadata.read(id, child.modified, child.size) != null) {
+                        next[id] = stamp
+                        continue
+                    }
                     val uri = DocumentsContract.buildDocumentUriUsingTree(tree, child.id)
                     try {
                         tracks[id] = readTrack(id, uri, child) + mapOf(
                             "root" to tree.toString(), "path" to path,
                         )
+                        next[id] = stamp
                     } catch (_: SecurityException) {
                         complete = false
                     }
@@ -172,18 +203,7 @@ internal class SafMusicLibrary(
         val retriever = MediaMetadataRetriever()
         return try {
             retriever.setDataSource(context, uri)
-            fun tag(key: Int) = retriever.extractMetadata(key)?.trim()?.takeIf { it.isNotEmpty() }
-            mapOf(
-                "title" to tag(MediaMetadataRetriever.METADATA_KEY_TITLE),
-                "artist" to tag(MediaMetadataRetriever.METADATA_KEY_ARTIST),
-                "album" to tag(MediaMetadataRetriever.METADATA_KEY_ALBUM),
-                "genre" to tag(MediaMetadataRetriever.METADATA_KEY_GENRE),
-                "year" to PlaybackArtwork.embeddedYear(retriever),
-                "albumArtist" to tag(MediaMetadataRetriever.METADATA_KEY_ALBUMARTIST),
-                "trackNumber" to tag(MediaMetadataRetriever.METADATA_KEY_CD_TRACK_NUMBER)?.substringBefore('/')?.toIntOrNull(),
-                "discNumber" to tag(MediaMetadataRetriever.METADATA_KEY_DISC_NUMBER)?.substringBefore('/')?.toIntOrNull(),
-                "durationMs" to tag(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull(),
-            )
+            tags(retriever)
         } catch (error: SecurityException) {
             throw error
         } catch (_: RuntimeException) {
@@ -201,7 +221,22 @@ internal class SafMusicLibrary(
             name?.substringAfterLast('.', "")?.lowercase(Locale.ROOT) in audioExtensions
     }
 
-    private companion object {
-        val audioExtensions = setOf("aac", "aif", "aiff", "alac", "amr", "flac", "m4a", "mp3", "oga", "ogg", "opus", "wav", "wma")
+    companion object {
+        fun tags(retriever: MediaMetadataRetriever): Map<String, Any?> {
+            fun tag(key: Int) = retriever.extractMetadata(key)?.trim()?.takeIf { it.isNotEmpty() }
+            return mapOf(
+                "title" to tag(MediaMetadataRetriever.METADATA_KEY_TITLE),
+                "artist" to tag(MediaMetadataRetriever.METADATA_KEY_ARTIST),
+                "album" to tag(MediaMetadataRetriever.METADATA_KEY_ALBUM),
+                "genre" to tag(MediaMetadataRetriever.METADATA_KEY_GENRE),
+                "year" to PlaybackArtwork.embeddedYear(retriever),
+                "albumArtist" to tag(MediaMetadataRetriever.METADATA_KEY_ALBUMARTIST),
+                "trackNumber" to tag(MediaMetadataRetriever.METADATA_KEY_CD_TRACK_NUMBER)?.substringBefore('/')?.toIntOrNull(),
+                "discNumber" to tag(MediaMetadataRetriever.METADATA_KEY_DISC_NUMBER)?.substringBefore('/')?.toIntOrNull(),
+                "durationMs" to tag(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull(),
+            )
+        }
+
+        private val audioExtensions = setOf("aac", "aif", "aiff", "alac", "amr", "flac", "m4a", "mp3", "oga", "ogg", "opus", "wav", "wma")
     }
 }

@@ -1,12 +1,21 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+
+import '../domain/music_query.dart';
+export '../domain/music_query.dart';
+
 import 'dart:typed_data';
 
 enum LookupFailure implements Exception {
+  disabled('Modo sin conexión activo. Puedes cambiarlo en Ajustes.'),
   offline('Sin conexión a Internet.'),
   dns('No se pudo resolver la dirección del proveedor.'),
   tls('No se pudo establecer una conexión segura.'),
+  connection('Se interrumpió la conexión con el proveedor.'),
+  httpError('El proveedor rechazó la solicitud HTTP.'),
+  json('MusicBrainz devolvió una respuesta JSON no válida.'),
+  contentType('El proveedor devolvió un tipo de contenido inesperado.'),
   unavailable('Servicio temporalmente no disponible.'),
   busy('Proveedor ocupado. Inténtalo más tarde.'),
   limited('Límite de consultas alcanzado.'),
@@ -17,6 +26,19 @@ enum LookupFailure implements Exception {
 
   const LookupFailure(this.message);
   final String message;
+  static LookupFailure http(
+    int code, {
+    required bool api,
+    bool artwork = false,
+  }) => switch (code) {
+    429 => LookupFailure.limited,
+    503 => LookupFailure.busy,
+    408 || 504 => LookupFailure.timeout,
+    404 when !api => LookupFailure.missing,
+    >= 400 && < 500 when artwork => LookupFailure.httpError,
+    400 || 422 => LookupFailure.invalid,
+    _ => LookupFailure.unavailable,
+  };
   static LookupFailure from(Object error) {
     if (error is LookupFailure) return error;
     if (error is TimeoutException ||
@@ -34,7 +56,6 @@ enum LookupFailure implements Exception {
   }
 }
 
-typedef LookupRows = List<Map<String, String>>;
 typedef _Json = Map<String, dynamic>;
 final _mbid = RegExp(r'^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$');
 final _qid = RegExp(r'^Q[1-9]\d*$');
@@ -49,19 +70,122 @@ String? _year(Object? v) =>
 String? _image(Object? group, Object? release) {
   final id = group ?? release;
   if (id is! String || !_mbid.hasMatch(id)) return null;
-  return 'https://coverartarchive.org/${group == null ? 'release' : 'release-group'}/$id/front-250';
+  return Uri.https(
+    'coverartarchive.org',
+    '/${group == null ? 'release' : 'release-group'}/$id/front-250',
+  ).toString();
+}
+
+Map<String, String> releaseCover(Map<String, String> row) {
+  final image = _image(null, row['release']);
+  return image == null
+      ? row
+      : {
+          ...row,
+          'image': image,
+          'source': 'https://musicbrainz.org/release/${row['release']}',
+        };
 }
 
 LookupRows parseLookup((String, String, String, Uint8List) input) {
   final (host, action, props, bytes) = input;
-  final result = jsonDecode(utf8.decode(bytes)) as _Json;
+  final decoded = jsonDecode(utf8.decode(bytes));
+  if (host == 'lrclib.net') {
+    if (decoded is! List) throw LookupFailure.invalid;
+    if (decoded.isNotEmpty &&
+        !_objects(decoded).any((r) => _text(r['trackName']) != null)) {
+      throw LookupFailure.invalid;
+    }
+    if (action == '/api/v2/search') {
+      return [
+        for (final item in _objects(decoded))
+          if (_text(item['trackName']) case final String title)
+            if (_text(item['artistName']) case final String artist)
+              {
+                'provider': 'LRCLIB',
+                'title': title,
+                'artist': artist,
+                'album': ?_text(item['albumName']),
+                if (item['duration'] case final num seconds)
+                  'seconds': seconds.round().toString(),
+              },
+      ];
+    }
+    return [
+      for (final item in _objects(decoded))
+        if (_text(item['syncedLyrics']) ?? _text(item['plainLyrics'])
+            case final String lyrics)
+          if (lyrics.length <= 262144 && _text(item['trackName']) != null)
+            {
+              'title': _text(item['trackName'])!,
+              'artist': _text(item['artistName']) ?? '',
+              'album': _text(item['albumName']) ?? '',
+              'seconds': item['duration'] is num
+                  ? (item['duration'] as num).round().toString()
+                  : '',
+              'lyrics': lyrics,
+              'provider': 'LRCLIB',
+              'synced': (_text(item['syncedLyrics']) != null).toString(),
+            },
+    ];
+  }
+  final result = decoded as _Json;
   if (result.containsKey('error') || result.containsKey('errors')) {
     final code = _map(result['error'])['code'];
     if (code == 'ratelimited') throw LookupFailure.limited;
     throw LookupFailure.unavailable;
   }
+  if (host == 'musicbrainz.org' &&
+      result['id'] != null &&
+      result['recordings'] == null) {
+    final composers = {
+      for (final relation in _objects(result['relations']))
+        for (final credit in [
+          relation,
+          ..._objects(_map(relation['work'])['relations']),
+        ])
+          if (credit['type'] == 'composer')
+            ?_text(_map(credit['artist'])['name']),
+    };
+    return [
+      {
+        'composer': ?_text(composers.join(', ')),
+        'genre': ?_text(_objects(result['genres']).firstOrNull?['name']),
+        if (result['isrcs'] case final List<Object?> codes)
+          'isrc': ?codes
+              .whereType<String>()
+              .where(
+                (s) => RegExp(r'^[A-Z]{2}[A-Z0-9]{3}[0-9]{7}$').hasMatch(s),
+              )
+              .firstOrNull,
+      },
+    ];
+  }
+  if (host == 'musicbrainz.org' && result['releases'] is List) {
+    return [
+      for (final release in _objects(result['releases']))
+        if (release['status'] == 'Official' && _text(release['title']) != null)
+          if (_image(null, release['id']) case final String image)
+            {
+              'image': image,
+              'provider': 'MusicBrainz',
+              'album': release['title'] as String,
+              'title': release['title'] as String,
+              'artist': _objects(release['artist-credit'])
+                  .map(
+                    (a) =>
+                        '${a['name'] ?? _map(a['artist'])['name'] ?? ''}${a['joinphrase'] ?? ''}',
+                  )
+                  .join(),
+              'source': 'https://musicbrainz.org/release/${release['id']}',
+              'edition': 'Oficial',
+              'release': release['id'] as String,
+              'year': ?_year(release['date']),
+              'country': ?_text(release['country']),
+            },
+    ];
+  }
   if (host == 'musicbrainz.org') return _recordings(result);
-  if (host == 'commons.wikimedia.org') return _commons(result);
   if (action == 'query') {
     final hits = _map(result['query'])['search'] as List;
     return [
@@ -95,10 +219,10 @@ LookupRows _recordings(_Json result) {
         .trim();
     final releases = _objects(recording['releases']);
     for (final release
-        in releases.isEmpty ? [<String, dynamic>{}] : releases.take(3)) {
-      final group = _map(release['release-group'])['id'];
-      final image = _image(group, release['id']);
-      if (!seen.add('$rid:$image')) continue;
+        in releases.isEmpty ? [<String, dynamic>{}] : releases.take(24)) {
+      final group = _map(release['release-group']);
+      final image = _image(group['id'], release['id']);
+      if (!seen.add('$rid:${release['id']}:$image')) continue;
       final media = _objects(release['media']).firstOrNull;
       final raw = media?['track'] ?? media?['tracks'];
       final track = raw is _Json ? raw : _objects(raw).firstOrNull;
@@ -107,6 +231,39 @@ LookupRows _recordings(_Json result) {
       rows.add({
         'title': title,
         'artist': artist,
+        'mbid': rid,
+        'provider': 'MusicBrainz',
+        'release': ?_text(release['id']),
+        'country': ?_text(release['country']),
+        'edition': ?_text(group['primary-type']),
+        if (group['secondary-types'] case final List<Object?> types
+            when types.isNotEmpty)
+          'secondaryTypes': types.whereType<String>().join('|'),
+        if (recording['length'] case final int ms when ms > 0)
+          'seconds': (ms / 1000).round().toString(),
+        if (recording['isrcs'] case final List<Object?> codes)
+          'isrc': ?codes
+              .whereType<String>()
+              .where(
+                (v) => RegExp(r'^[A-Z]{2}[A-Z0-9]{3}[0-9]{7}$').hasMatch(v),
+              )
+              .firstOrNull,
+        'albumArtist': ?_text(
+          _objects(release['artist-credit'])
+              .map(
+                (a) =>
+                    _text(a['name']) ?? _text(_map(a['artist'])['name']) ?? '',
+              )
+              .where((s) => s.isNotEmpty)
+              .join(', '),
+        ),
+        'genre': ?_text(_objects(recording['genres']).firstOrNull?['name']),
+        'composer': ?_text(
+          _objects(recording['relations'])
+              .where((a) => a['type'] == 'composer')
+              .map((a) => _map(a['artist'])['name'])
+              .firstOrNull,
+        ),
         if (_text(release['title']) case final String album) 'album': album,
         'year': ?year,
         if (track?['position'] is int)
@@ -120,30 +277,6 @@ LookupRows _recordings(_Json result) {
   }
   if (rows.isEmpty && (recordings.isNotEmpty || result['count'] != 0)) {
     throw LookupFailure.invalid;
-  }
-  return rows;
-}
-
-LookupRows _commons(_Json result) {
-  if (result['query'] == null && result.containsKey('batchcomplete')) return [];
-  final pages = _map(result['query'])['pages'] as List;
-  final rows = <Map<String, String>>[];
-  for (final page in pages.whereType<_Json>()) {
-    final info = _objects(page['imageinfo']).firstOrNull;
-    if (info == null) continue;
-    final license = _map(
-      _map(info['extmetadata'])['LicenseShortName'],
-    )['value'];
-    final thumb = _text(info['thumburl']);
-    if ((license == 'CC0' || license == 'Public domain') && thumb != null) {
-      rows.add({
-        'title': page['title'] as String,
-        'artist': license.toString(),
-        'image': thumb,
-        if (_text(info['url']) case final String url) 'full': url,
-        'source': info['descriptionurl'] as String,
-      });
-    }
   }
   return rows;
 }

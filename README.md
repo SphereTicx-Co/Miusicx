@@ -37,21 +37,23 @@ Si tu música está repartida entre carpetas, **Miusicx** reúne tus canciones e
 
 - **Reproducción y controles.** Pausa, avanza, repite o cambia de canción desde el minirreproductor, la notificación o la pantalla de bloqueo. Al volver a abrir la aplicación, retoma la sesión en pausa.
 - **Biblioteca y búsqueda.** Explora artistas, álbumes, géneros y carpetas. Combina filtros para encontrar, por ejemplo, tus favoritas de un año concreto que duren menos de cuatro minutos.
-- **Listas y cola.** Crea listas, selecciona varias pistas y decide cuáles sonarán a continuación y cuáles irán al final de la cola.
+- **Listas y cola.** Crea listas manuales o inteligentes, importa y exporta M3U/M3U8 y guarda varias colas. Puedes cambiar de cola y recuperar en pausa la canción que dejaste.
 - **Carátulas.** Visualiza las portadas incrustadas en tus archivos o busca una alternativa por álbum.
 - **Metadatos.** Corrige títulos, artistas y álbumes en Miusicx. Para escribir los cambios en un archivo compatible, confirma el original en el selector de Android.
-- **Letras en desarrollo.** El código local permite crear y editar letras e importar archivos LRC o TXT. Estas herramientas aún no están en el APK publicado.
+- **Letras.** Sigue los versos sincronizados o lee el texto completo. Puedes importar y exportar LRC o TXT, guardar borradores y ajustar los tiempos sin modificar el audio.
+- **Temporizador.** Elige cuánto tiempo o cuántas canciones quieres escuchar y activa el fundido de salida si lo prefieres.
+- **Historial y favoritos.** Consulta el tiempo escuchado por canción, revisa posibles duplicados y marca álbumes y artistas como favoritos.
 - **Aleatorio dinámico.** Si retrocedes y vuelves a pulsar *Siguiente*, Miusicx elige otra pista cuando hay alternativas. El modo clásico conserva el orden de la mezcla.
 
 ## Privacidad y uso sin conexión
 
 La reproducción, la búsqueda en tu biblioteca y las listas funcionan sin Internet. Tú decides a qué carpetas puede acceder Miusicx.
 
-Las consultas en línea son opcionales. Según lo que busques, Miusicx envía términos como el título, el artista o el álbum a MusicBrainz, Wikidata o Wikimedia Commons. También obtiene portadas de Cover Art Archive. Puedes gestionar la caché en **Ajustes**. La versión en desarrollo permite consultar letras en LRCLIB.
+Las consultas en línea son opcionales. Según lo que busques, Miusicx envía términos como el título, el artista o el álbum a MusicBrainz, Wikidata o LRCLIB. También obtiene portadas de Cover Art Archive. Puedes gestionar la caché en **Ajustes**. Si LRCLIB no responde, puedes seguir usando las letras locales.
 
 ## Formatos y requisitos
 
-El APK oficial requiere **Android 7.0 o posterior y un dispositivo ARM64**.
+El APK universal de **Miusicx v0.5.0** requiere **Android 7.0 o posterior** y admite ARM de 32 bits, ARM64 y x86-64.
 
 La biblioteca reconoce MP3, FLAC, AAC, M4A, WAV, OGG, OGA, Opus, AMR, AIF, AIFF, ALAC y WMA. La reproducción depende de los códecs disponibles en el dispositivo. La edición del archivo original solo está disponible para algunos formatos.
 

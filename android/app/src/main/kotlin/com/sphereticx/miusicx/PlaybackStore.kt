@@ -41,9 +41,18 @@ internal data class PlaybackTrack(
         .put("durationMs", duration.toString())
 }
 
-internal class PlaybackStore(context: Context) {
-    private val preferences = context.getSharedPreferences("playback", Context.MODE_PRIVATE)
-    private val progress = context.getSharedPreferences("playback_progress", Context.MODE_PRIVATE)
+internal class PlaybackStore(private val context: Context, private val id: String = "main") {
+    private val suffix = if (id == "main") "" else "_$id"
+    private val preferences = context.getSharedPreferences("playback$suffix", Context.MODE_PRIVATE)
+    private val progress = context.getSharedPreferences("playback_progress$suffix", Context.MODE_PRIVATE)
+
+    fun clear() {
+        preferences.edit().clear().apply()
+        progress.edit().clear().apply()
+    }
+
+    var session = UUID.randomUUID().toString()
+    private var writtenSession: String? = null
     private var generation: String? = null
     private var writtenTracks: List<PlaybackTrack>? = null
     private var writtenOrder: List<Int>? = null
@@ -94,6 +103,7 @@ internal class PlaybackStore(context: Context) {
             val array = JSONArray(preferences.getString(key, "[]"))
             return (0 until array.length()).mapNotNull { indexMap[array.optInt(it, -1)] }
         }
+        if (active != null) session = preferences.getString("session", null) ?: session
         Saved(
             remaining.values.toList(), order, shuffled, repeat,
             active ?: (order.firstOrNull() ?: -1),
@@ -110,7 +120,7 @@ internal class PlaybackStore(context: Context) {
         if (timingOnly && now - lastPositionSave < CHECKPOINT_MS) return
         val queueChanged = tracks !== writtenTracks
         val orderChanged = order.indices !== writtenOrder
-        if (!queueChanged && !orderChanged && index == writtenIndex &&
+        if (session == writtenSession && !queueChanged && !orderChanged && index == writtenIndex &&
             order.repeat == writtenMode && order.shuffled == writtenShuffle
         ) {
             if (position == writtenPosition && !synchronous) return
@@ -125,7 +135,7 @@ internal class PlaybackStore(context: Context) {
         // Publish the new queue state and its fallback position atomically. A checkpoint
         // for another active track or a partially persisted update must never override it.
         generation = UUID.randomUUID().toString()
-        val edit = preferences.edit()
+        val edit = preferences.edit().putString("session",session)
             .putString("generation", generation)
             .putInt("active", index)
             .putInt("position", position)
@@ -140,6 +150,7 @@ internal class PlaybackStore(context: Context) {
                 .putString("discarded", JSONArray(order.discarded).toString())
         }
         if (synchronous) edit.commit() else edit.apply()
+        writtenSession = session
         writtenTracks = tracks
         writtenOrder = order.indices
         writtenIndex = index
@@ -151,5 +162,36 @@ internal class PlaybackStore(context: Context) {
 
     private companion object {
         const val CHECKPOINT_MS = 5_000L
+    }
+}
+
+internal class QueueDirectory(private val context: Context) {
+    private val prefs = context.getSharedPreferences("queue_names", Context.MODE_PRIVATE)
+    val names = linkedMapOf<String, String>()
+    var active = prefs.getString("current", "main") ?: "main"
+        private set
+
+    init {
+        val saved = JSONObject(prefs.getString("names", "{}"))
+        saved.keys().forEach { names[it] = saved.getString(it) }
+        if (names.isEmpty()) names["main"] = "Principal"
+        if (active !in names) active = names.keys.first()
+    }
+
+    fun update(action: String, id: String, name: String) {
+        when (action) {
+            "select" -> if (id in names) active = id
+            "rename", "create" -> if (name.isNotBlank() && (action == "create" || id in names)) names[id] = name
+            "delete" -> if (id != active && names.remove(id) != null) {
+                persist()
+                PlaybackStore(context, id).clear()
+                return
+            }
+        }
+        persist()
+    }
+
+    private fun persist() {
+        check(prefs.edit().putString("current", active).putString("names", JSONObject(names as Map<*, *>).toString()).commit())
     }
 }

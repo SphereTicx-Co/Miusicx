@@ -1,3 +1,5 @@
+import 'playback_backdrop.dart';
+
 import 'dart:async';
 import 'dart:math' show max, min;
 import 'dart:typed_data';
@@ -10,9 +12,11 @@ import '../../../app/theme/app_theme.dart';
 import '../../../app/theme/inferno_widgets.dart';
 import '../domain/playback_state.dart';
 import 'playback_controller.dart';
+import 'playback_timeline.dart';
 import 'song_tools.dart';
 import 'playback_feature_screens.dart';
 import 'playback_cover.dart';
+import 'song_title.dart';
 import 'playback_queue_sheet.dart';
 
 class NowPlayingScreen extends StatefulWidget {
@@ -68,12 +72,14 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
     }
 
     final visible = (
+      state.temporary,
       state.trackUri,
       state.title,
       state.artist,
       state.album,
       state.year,
       state.favorite,
+      state.sleeping,
       state.hasTrack,
       state.status,
       state.awaitingFocus,
@@ -132,32 +138,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
               child: ValueListenableBuilder(
                 valueListenable: _displayedColors,
                 builder: (context, colors, _) {
-                  final tint = colors.isEmpty
-                      ? Inferno.red
-                      : Color(colors.first);
-                  final accent = colors.length > 1
-                      ? Color(colors[1])
-                      : colors.isEmpty
-                      ? Inferno.orange
-                      : tint;
-                  final blend = Color.lerp(tint, accent, .48)!;
-                  return AnimatedContainer(
-                    duration: transition,
-                    curve: Curves.easeOut,
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                        colors: [
-                          Color.lerp(Inferno.background, blend, .29)!,
-                          Color.lerp(Inferno.background, tint, .40)!,
-                          Color.lerp(Inferno.background, accent, .18)!,
-                          Color.lerp(Inferno.background, blend, .31)!,
-                        ],
-                        stops: const [0, .30, .67, 1],
-                      ),
-                    ),
-                  );
+                  return PlaybackBackdrop(colors, transition);
                 },
               ),
             ),
@@ -178,7 +159,11 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                   final titleGap = (height * .064).clamp(14.0, 54.0);
                   final coverSpace = wide
                       ? height - 88
-                      : height - 330 - coverGap - titleGap - extraText;
+                      : height -
+                            (_controller.state.temporary ? 266 : 330) -
+                            coverGap -
+                            titleGap -
+                            extraText;
                   final size = min(
                     wide
                         ? contentWidth / 2 - 2 * inset
@@ -218,7 +203,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                   );
                   final timeline = Padding(
                     padding: EdgeInsets.symmetric(horizontal: inset),
-                    child: _Timeline(
+                    child: PlaybackTimeline(
                       key: ValueKey(_controller.state.trackUri),
                       controller: _controller,
                     ),
@@ -304,15 +289,26 @@ class _PlayerHeader extends StatelessWidget {
     return Row(
       children: [
         IconButton(
-          icon: const Icon(LucideIcons.chevronDown, size: 20),
-          tooltip: 'Cerrar el reproductor',
-          onPressed: () => Navigator.of(context).maybePop(),
+          icon: Icon(
+            state.temporary ? LucideIcons.x : LucideIcons.chevronDown,
+            size: 20,
+          ),
+          tooltip: state.temporary
+              ? 'Cerrar reproducción temporal'
+              : 'Cerrar el reproductor',
+          onPressed: state.temporary
+              ? controller.closeTemporary
+              : () => Navigator.of(context).maybePop(),
         ),
         Expanded(
           child: Column(
             children: [
               Text(
-                album == null ? 'EN REPRODUCCIÓN' : 'REPRODUCIENDO DESDE ÁLBUM',
+                state.temporary
+                    ? 'REPRODUCCIÓN TEMPORAL'
+                    : album == null
+                    ? 'EN REPRODUCCIÓN'
+                    : 'REPRODUCIENDO DESDE ÁLBUM',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: typography.labelSmall?.copyWith(color: Inferno.muted),
@@ -328,7 +324,10 @@ class _PlayerHeader extends StatelessWidget {
             ],
           ),
         ),
-        SongMenu(controller: controller),
+        if (state.temporary)
+          const SizedBox(width: 48)
+        else
+          SongMenu(controller: controller),
       ],
     );
   }
@@ -456,7 +455,7 @@ class _PlaybackDetail extends StatelessWidget {
     final theme = Theme.of(context);
     final metadata = [
       state.artist ?? 'Artista desconocido',
-      if (state.album case final album?) 'Álbum: $album',
+      if (!state.temporary && state.album != null) 'Álbum: ${state.album}',
       if (state.year case final year?) '$year',
     ].join(' · ');
     return Column(
@@ -471,11 +470,10 @@ class _PlaybackDetail extends StatelessWidget {
                 children: [
                   Semantics(
                     header: true,
-                    child: Text(
+                    child: SongTitle(
                       state.title ??
                           (state.hasTrack ? 'Sin título' : 'Sin canción'),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+                      trackUri: state.trackUri,
                       style: theme.textTheme.headlineSmall,
                     ),
                   ),
@@ -491,18 +489,19 @@ class _PlaybackDetail extends StatelessWidget {
                 ],
               ),
             ),
-            IconButton(
-              tooltip: state.favorite
-                  ? 'Quitar de favoritos'
-                  : 'Añadir a favoritos',
-              isSelected: state.favorite,
-              icon: const Icon(LucideIcons.heart, size: 22),
-              selectedIcon: const CustomPaint(
-                size: Size.square(22),
-                painter: _FavoriteHeart(),
+            if (!state.temporary)
+              IconButton(
+                tooltip: state.favorite
+                    ? 'Quitar de favoritos'
+                    : 'Añadir a favoritos',
+                isSelected: state.favorite,
+                icon: const Icon(LucideIcons.heart, size: 22),
+                selectedIcon: const CustomPaint(
+                  size: Size.square(22),
+                  painter: _FavoriteHeart(),
+                ),
+                onPressed: state.hasTrack ? controller.toggleFavorite : null,
               ),
-              onPressed: state.hasTrack ? controller.toggleFavorite : null,
-            ),
           ],
         ),
         const SizedBox(height: 3),
@@ -529,9 +528,13 @@ class _PlaybackActions extends StatelessWidget {
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
       const SizedBox(height: 12),
-      _TransportControls(controller: controller, aligned: true),
-      const SizedBox(height: 14),
-      _PlayerOptions(controller: controller),
+      if (controller.state.temporary)
+        Center(child: PlaybackToggle(controller: controller, large: true))
+      else ...[
+        _TransportControls(controller: controller, aligned: true),
+        const SizedBox(height: 14),
+        _PlayerOptions(controller: controller),
+      ],
     ],
   );
 }
@@ -697,7 +700,7 @@ class _PlayerOptions extends StatelessWidget {
         ),
       ),
       _PlayerOption(
-        label: 'Temporizador',
+        label: controller.state.sleeping ? 'Temporizador •' : 'Temporizador',
         icon: LucideIcons.timer,
         onPressed: () => showPlaybackFeature(
           context,
@@ -772,7 +775,7 @@ class _PlayerRouteFooter extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Material(
-    color: Inferno.surface,
+    color: Colors.transparent,
     child: SafeArea(
       top: false,
       child: InfernoWidth(
@@ -781,7 +784,7 @@ class _PlayerRouteFooter extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              _Timeline(controller: controller),
+              PlaybackTimeline(controller: controller),
               ListenableBuilder(
                 listenable: controller.controls,
                 builder: (context, _) =>
@@ -791,73 +794,6 @@ class _PlayerRouteFooter extends StatelessWidget {
           ),
         ),
       ),
-    ),
-  );
-}
-
-class _Timeline extends StatefulWidget {
-  const _Timeline({super.key, required this.controller});
-
-  final PlaybackController controller;
-
-  @override
-  State<_Timeline> createState() => _TimelineState();
-}
-
-class _TimelineState extends State<_Timeline> {
-  double? _drag;
-
-  @override
-  Widget build(BuildContext context) => RepaintBoundary(
-    child: ListenableBuilder(
-      listenable: widget.controller,
-      builder: (context, child) {
-        final state = widget.controller.state;
-        final maximum = state.duration.inMilliseconds.toDouble();
-        final position = (_drag ?? state.position.inMilliseconds.toDouble())
-            .clamp(0.0, maximum);
-        final enabled = state.canSeek;
-        final timeStyle = Theme.of(context).textTheme.labelSmall
-            ?.copyWith(color: Inferno.muted);
-        return Column(
-          children: [
-            Semantics(
-              label: 'Posición de reproducción',
-              child: Slider(
-                padding: const EdgeInsets.symmetric(horizontal: 0),
-                value: position,
-                max: maximum == 0 ? 1 : maximum,
-                onChanged: enabled
-                    ? (value) => setState(() => _drag = value)
-                    : null,
-                onChangeEnd: enabled
-                    ? (value) {
-                        widget.controller.seek(
-                          Duration(milliseconds: value.round()),
-                        );
-                        setState(() => _drag = null);
-                      }
-                    : null,
-                semanticFormatterCallback: (value) =>
-                    formatMediaTime(Duration(milliseconds: value.round())),
-              ),
-            ),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text(
-                  formatMediaTime(Duration(milliseconds: position.round())),
-                  style: timeStyle,
-                ),
-                Text(
-                  maximum == 0 ? '—' : formatMediaTime(state.duration),
-                  style: timeStyle,
-                ),
-              ],
-            ),
-          ],
-        );
-      },
     ),
   );
 }

@@ -26,6 +26,13 @@ abstract final class Inferno {
     duration: motion(context),
     reverseDuration: motion(context),
   );
+  static const verse = TextStyle(
+    fontFamily: _inter,
+    fontSize: 22,
+    height: 1.32,
+    fontWeight: FontWeight.w600,
+    letterSpacing: 0,
+  );
   static const chrome = SystemUiOverlayStyle.light;
 }
 
@@ -91,6 +98,67 @@ class _InfernoPages extends PageTransitionsBuilder {
   }
 }
 
+const _type = TextTheme(
+  displayLarge: TextStyle(
+    fontFamily: _plusJakartaSans,
+    fontWeight: FontWeight.w700,
+    fontSize: 56,
+    height: 1.15,
+    letterSpacing: -1,
+  ),
+  displayMedium: TextStyle(
+    fontFamily: _plusJakartaSans,
+    fontWeight: FontWeight.w700,
+    fontSize: 44,
+    height: 1.2,
+    letterSpacing: -.8,
+  ),
+  displaySmall: TextStyle(
+    fontFamily: _inter,
+    fontWeight: FontWeight.w600,
+    fontSize: 36,
+    height: 1.2,
+    letterSpacing: 0,
+    fontFeatures: _tabularFigures,
+  ),
+  headlineLarge: TextStyle(
+    fontFamily: _plusJakartaSans,
+    fontWeight: FontWeight.w700,
+    fontSize: 30,
+    height: 1.25,
+    letterSpacing: -.7,
+  ),
+  titleLarge: _heading,
+  titleSmall: _actionStyle,
+  bodyLarge: _actionStyle,
+  bodySmall: TextStyle(
+    fontFamily: _inter,
+    fontSize: 12,
+    fontWeight: FontWeight.w400,
+    height: 1.33,
+    letterSpacing: 0,
+  ),
+  headlineMedium: TextStyle(
+    fontFamily: _plusJakartaSans,
+    fontSize: 26,
+    height: 1.25,
+    letterSpacing: -.65,
+    fontWeight: FontWeight.w700,
+  ),
+  headlineSmall: TextStyle(
+    fontFamily: _plusJakartaSans,
+    fontSize: 22,
+    height: 1.25,
+    letterSpacing: -.35,
+    fontWeight: FontWeight.w700,
+  ),
+  titleMedium: _titleStyle,
+  bodyMedium: _metadataStyle,
+  labelLarge: _actionStyle,
+  labelMedium: _labelStyle,
+  labelSmall: _labelStyle,
+);
+
 final miusicxDarkTheme = ThemeData(
   fontFamily: _inter,
   pageTransitionsTheme: const PageTransitionsTheme(
@@ -107,33 +175,17 @@ final miusicxDarkTheme = ThemeData(
     labelStyle: _actionStyle,
     hintStyle: _metadataStyle,
   ),
-  textTheme: const TextTheme(
-    titleLarge: _heading,
-    titleSmall: _actionStyle,
-    bodyLarge: _actionStyle,
-    bodySmall: TextStyle(
-      fontFamily: _inter,
-      fontSize: 12,
-      height: 1.33,
-      letterSpacing: 0,
-    ),
-    headlineMedium: TextStyle(
-      fontFamily: _plusJakartaSans,
-      fontSize: 26,
-      fontWeight: FontWeight.w700,
-    ),
-    headlineSmall: TextStyle(
-      fontFamily: _plusJakartaSans,
-      fontSize: 22,
-      height: 1.25,
-      letterSpacing: -.35,
-      fontWeight: FontWeight.w700,
-    ),
-    titleMedium: _titleStyle,
-    bodyMedium: _metadataStyle,
-    labelLarge: _labelStyle,
-    labelMedium: _labelStyle,
-    labelSmall: _labelStyle,
+  textTheme: _type,
+  primaryTextTheme: _type,
+  chipTheme: const ChipThemeData(
+    labelStyle: _actionStyle,
+    secondaryLabelStyle: _actionStyle,
+  ),
+  snackBarTheme: SnackBarThemeData(
+    contentTextStyle: _metadataStyle.copyWith(color: Inferno.background),
+  ),
+  navigationBarTheme: const NavigationBarThemeData(
+    labelTextStyle: WidgetStatePropertyAll(_labelStyle),
   ),
   scaffoldBackgroundColor: Inferno.background,
   colorScheme: ColorScheme.fromSeed(

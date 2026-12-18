@@ -1,11 +1,12 @@
 import 'dart:async';
 
 import 'package:flutter/services.dart';
-import 'package:flutter/widgets.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:miusicx/features/library/presentation/library_controller.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:miusicx/app/miusicx_app.dart';
 import 'package:miusicx/features/library/data/android_music_library.dart';
-import 'package:miusicx/features/library/data/artist_portraits.dart';
+
 import 'package:miusicx/features/library/data/library_artwork.dart';
 import 'package:miusicx/features/library/domain/library_activity.dart';
 import 'package:miusicx/features/library/domain/library_catalog.dart';
@@ -45,7 +46,7 @@ void _mockSettings() {
             for (final k in [
               'total',
               'covers',
-              'portraits',
+
               'collages',
               'queries',
               'images',
@@ -60,6 +61,289 @@ void _mockSettings() {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  Future<void> pull(WidgetTester tester) async {
+    await tester.dragFrom(const Offset(130, 130), const Offset(0, 340));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.pump();
+  }
+
+  testWidgets('Las cuatro pestañas comparten el escaneo y el indicador', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 760);
+    addTearDown(tester.view.reset);
+    var scans = 0;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('com.sphereticx.miusicx/playlists'),
+      (call) async => '[]',
+    );
+    var pending = Completer<Object?>();
+    _mock((call) async {
+      if (call.method != 'scan') return null;
+      if (++scans == 1) {
+        return {
+          'revision': 1,
+          'folders': [_folder],
+          'tracks': <Object?>[],
+        };
+      }
+      expect(call.arguments, {'revision': scans - 1});
+      return pending.future;
+    });
+    await tester.pumpWidget(const MiusicxApp());
+    await tester.pumpAndSettle();
+    var revision = 1;
+    for (final tab in ['Álbumes', 'Listas', 'Biblioteca', 'Inicio']) {
+      await tester.tap(find.text(tab).last);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await pull(tester);
+      expect(scans, ++revision, reason: tab);
+      expect(find.byType(RefreshProgressIndicator), findsOneWidget);
+      pending.complete({
+        'revision': revision,
+        'folders': [_folder],
+        'removed': <String>[],
+        'tracks': [
+          {..._track, 'title': 'Tema $revision', 'album': 'Disco $revision'},
+        ],
+      });
+      await tester.pumpAndSettle();
+      expect(find.byType(RefreshProgressIndicator), findsNothing);
+      if (tab == 'Álbumes') expect(find.text('Disco 2'), findsOneWidget);
+      pending = Completer<Object?>();
+    }
+    expect(find.text('Tema 5'), findsOneWidget);
+  });
+
+  testWidgets(
+    'Deslizar dentro de la lista no escanea ni altera la reproducción',
+    (tester) async {
+      var scans = 0;
+      final commands = <String>[];
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(
+        const MethodChannel('com.sphereticx.miusicx/playback'),
+        (call) async {
+          commands.add(call.method);
+          return null;
+        },
+      );
+      messenger.setMockMethodCallHandler(
+        const MethodChannel('com.sphereticx.miusicx/playback_state'),
+        (call) async => null,
+      );
+      _mock((call) async {
+        if (call.method != 'scan') return null;
+        scans++;
+        return {
+          'revision': scans,
+          'folders': [_folder],
+          'tracks': [
+            if (scans == 1)
+              for (var i = 0; i < 100; i++)
+                {
+                  ..._track,
+                  'id': '$i',
+                  'title': 'Pista $i',
+                  'uri': '$_tree/document/$i',
+                },
+          ],
+          if (scans > 1) 'removed': <String>[],
+        };
+      });
+      await tester.pumpWidget(const MiusicxApp());
+      await tester.pumpAndSettle();
+      commands.clear();
+      final position = Scrollable.of(
+        tester.element(find.text('Todas las canciones')),
+      ).position;
+      position.jumpTo(900);
+      await tester.pumpAndSettle();
+      await pull(tester);
+      await tester.pumpAndSettle();
+      expect(scans, 1);
+      position.jumpTo(0);
+      await tester.pumpAndSettle();
+      await pull(tester);
+      await tester.pumpAndSettle();
+      expect(scans, 2);
+      expect(commands, isEmpty);
+    },
+  );
+
+  for (final count in [-1, 0, 1, 10000]) {
+    testWidgets(
+      'Inicio actualiza desde arriba con $count pistas (-1 sin carpetas)',
+      (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(360, 640);
+        addTearDown(tester.view.reset);
+        final pending = Completer<Object?>();
+        var scans = 0;
+        final folders = [if (count >= 0) _folder];
+        _mock((call) async {
+          if (call.method != 'scan') return null;
+          if (++scans == 1) {
+            return {
+              'revision': 1,
+              'folders': folders,
+              'tracks': [
+                for (var i = 0; i < count; i++)
+                  {
+                    ..._track,
+                    'id': '$i',
+                    'uri': '$_tree/document/$i',
+                    'title': 'Tema ${i.toString().padLeft(5, '0')}',
+                  },
+              ],
+            };
+          }
+          expect(call.arguments, {'revision': 1});
+          return pending.future;
+        });
+        await tester.pumpWidget(const MiusicxApp());
+        await tester.pumpAndSettle();
+        expect(find.byType(RefreshProgressIndicator), findsNothing);
+        await pull(tester);
+        expect(scans, 2);
+        expect(find.byType(RefreshProgressIndicator), findsOneWidget);
+        if (count > 0) expect(find.text('Tema 00000'), findsOneWidget);
+        await pull(tester);
+        expect(scans, 2);
+        pending.complete({
+          'revision': 2,
+          'folders': folders,
+          'removed': [if (count > 0) '0'],
+          'tracks': [if (count >= 0) _track],
+        });
+        await tester.pumpAndSettle();
+        expect(find.byType(RefreshProgressIndicator), findsNothing);
+        if (count >= 0) expect(find.text('Canción de prueba'), findsOneWidget);
+        expect(find.text('Tema 00000'), findsNothing);
+        if (count > 1) expect(find.text('Tema 00001'), findsOneWidget);
+      },
+    );
+  }
+
+  testWidgets(
+    'Error de actualización conserva la música y permite reintentar',
+    (tester) async {
+      var scans = 0;
+      _mock((call) async {
+        if (call.method != 'scan') return null;
+        if (++scans == 2) throw PlatformException(code: 'scan_failed');
+        return {
+          'revision': scans,
+          'folders': [_folder],
+          'tracks': [_track],
+        };
+      });
+      await tester.pumpWidget(const MiusicxApp());
+      await tester.pumpAndSettle();
+      await pull(tester);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('No se pudo actualizar'), findsOneWidget);
+      expect(find.text('Canción de prueba'), findsOneWidget);
+      expect(find.byType(RefreshProgressIndicator), findsNothing);
+      await pull(tester);
+      await tester.pumpAndSettle();
+      expect(scans, 3);
+    },
+  );
+
+  test(
+    'Deltas conservan identidad, actividad y caché de pistas intactas',
+    () async {
+      var coverReads = 0;
+      final controller = LibraryController();
+      addTearDown(controller.dispose);
+      var scans = 0;
+      final pending = Completer<Object?>();
+      _mock((call) async {
+        if (call.method == 'artwork') {
+          coverReads++;
+          return Uint8List.fromList([42]);
+        }
+        if (++scans == 1) {
+          return {
+            'revision': 1,
+            'folders': [_folder],
+            'tracks': [
+              for (final id in ['a', 'b', 'c'])
+                {
+                  ..._track,
+                  'id': id,
+                  'title': id,
+                  'uri': '$_tree/document/$id',
+                },
+            ],
+            'activity': {
+              'tracks': {
+                'a': [1, 2, 4, 3000],
+                'c': [1, null, 0, 0],
+              },
+              'favorites': ['a'],
+            },
+          };
+        }
+        if (scans == 2) return pending.future;
+        return {
+          'revision': 3,
+          'folders': [_folder],
+          'tracks': <Object?>[],
+          'removed': <String>[],
+        };
+      });
+      await controller.scan();
+      final original = controller.result!.tracks.first;
+      final art = LibraryArtwork()..updateTracks(controller.result!.tracks);
+      await art.track(original.uri);
+      final refresh = controller.refresh();
+      await controller.refresh();
+      await controller.scan();
+      expect(scans, 2);
+      pending.complete({
+        'revision': 2,
+        'folders': [_folder],
+        'tracks': [
+          {
+            ..._track,
+            'id': 'b',
+            'title': 'Actualizada',
+            'album': 'Disco',
+            'genre': 'Jazz',
+          },
+          {..._track, 'id': 'd', 'title': 'Nueva'},
+        ],
+        'removed': ['c'],
+        'activity': {
+          'tracks': {
+            'd': [4, null, 0, 0],
+          },
+          'favorites': ['a'],
+        },
+      });
+      expect(await refresh, isNull);
+      final tracks = controller.result!.tracks;
+      expect(tracks.first, same(original));
+      final delta = controller.result!.delta!;
+      art.updateTracks(delta.updates, displaced: delta.displaced);
+      await art.track(original.uri);
+      expect(coverReads, 1);
+      expect(tracks.map((t) => t.title), ['a', 'Actualizada', 'Nueva']);
+      expect(controller.activity.value.listened['a'], 3000);
+      expect(
+        controller.activity.value.tracks.keys,
+        unorderedEquals(['a', 'd']),
+      );
+      await controller.refresh();
+      expect(controller.result!.tracks, same(tracks));
+    },
+  );
 
   test(
     'portadas de artista por álbum, deduplicación e invalidación selectiva',
@@ -100,37 +384,6 @@ void main() {
       expect(await art.playlist(1, changed), hasLength(4));
       expect(await art.playlist(1, changed), hasLength(4));
       expect(reads, 6);
-    },
-  );
-
-  test(
-    'retratos comparte solicitudes y descarta artistas que ya no se ven',
-    () async {
-      const channel = MethodChannel('com.sphereticx.miusicx/artist_portraits');
-      final messenger =
-          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-      final first = Completer<void>();
-      final requests = <Object?>[];
-      messenger.setMockMethodCallHandler(channel, (call) async {
-        requests.add(call.arguments);
-        await first.future;
-        return null;
-      });
-      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
-      const service = ArtistPortraits();
-      var visible = true;
-      final jobs = [
-        service.portrait('Uno', visible: () => true),
-        service.portrait('UNO', visible: () => true),
-        service.portrait('Dos', visible: () => visible),
-        service.portrait('Tres', visible: () => true),
-      ];
-      await Future<void>.delayed(Duration.zero);
-      expect(requests, ['Uno']);
-      visible = false;
-      first.complete();
-      await Future.wait(jobs);
-      expect(requests, ['Uno', 'Tres']);
     },
   );
 

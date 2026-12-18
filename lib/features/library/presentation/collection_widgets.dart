@@ -10,6 +10,7 @@ import '../../playback/presentation/playback_controller.dart';
 import '../../playback/presentation/playback_cover.dart';
 import '../data/library_artwork.dart';
 import '../domain/local_track.dart';
+import '../domain/library_activity.dart';
 import 'selectable_track.dart';
 import 'indexed_collection.dart';
 
@@ -179,6 +180,29 @@ class CollectionPlayButton extends StatelessWidget {
   );
 }
 
+class TrackSelectionButton extends StatelessWidget {
+  const TrackSelectionButton(
+    this.player,
+    this.tracks, {
+    super.key,
+    this.enabled = true,
+  });
+  final PlaybackController player;
+  final List<LocalTrack> Function() tracks;
+  final bool enabled;
+  @override
+  Widget build(BuildContext context) => IconButton(
+    tooltip: 'Seleccionar',
+    icon: const Icon(LucideIcons.listChecks),
+    onPressed: !enabled || player.browseTracks == null
+        ? null
+        : () {
+            final scope = tracks();
+            player.browseTracks!(scope, {}, selectionOnly: true);
+          },
+  );
+}
+
 class LibraryTrackTile extends StatelessWidget {
   final List<LocalTrack>? scope;
   final PlaybackController? player;
@@ -193,6 +217,7 @@ class LibraryTrackTile extends StatelessWidget {
     this.compact = false,
     this.menu,
     this.number,
+    this.description,
   });
 
   final LocalTrack? track;
@@ -202,6 +227,7 @@ class LibraryTrackTile extends StatelessWidget {
   final bool compact;
   final Widget? menu;
   final int? number;
+  final String? description;
 
   @override
   Widget build(BuildContext context) {
@@ -270,7 +296,9 @@ class LibraryTrackTile extends StatelessWidget {
                 if (menu != null || onPlay != null)
                   SizedBox(
                     width: 48,
-                    child: menu ?? _trackMenu(context, song, onPlay!, artwork),
+                    child:
+                        menu ??
+                        _trackMenu(context, song, onPlay!, artwork, player),
                   ),
               ],
             ),
@@ -303,7 +331,11 @@ class LibraryTrackTile extends StatelessWidget {
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
           ),
-          subtitle: Text(details, maxLines: 2, overflow: TextOverflow.ellipsis),
+          subtitle: Text(
+            description ?? details,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+          ),
           trailing:
               trailing ??
               (duration == null
@@ -412,7 +444,8 @@ Widget _trackMenu(
   LocalTrack track,
   VoidCallback play,
   Future<Uint8List?>? artwork,
-) => InfernoMenuButton<bool>(
+  PlaybackController? player,
+) => InfernoMenuButton<String>(
   header: InfernoPanelTitle(
     track.title ?? 'Sin título',
     subtitle: [track.artist, track.album].nonNulls.join(' · '),
@@ -420,8 +453,10 @@ Widget _trackMenu(
   ),
   tooltip: 'Opciones de ${track.title ?? 'canción'}',
 
-  onSelected: (playNow) {
-    if (playNow) {
+  onSelected: (action) {
+    if (action == 'delete') {
+      player?.songAction?.call(track.uri.toString(), 'delete');
+    } else if (action == 'play') {
       play();
     } else {
       showDialog<void>(
@@ -449,12 +484,57 @@ Widget _trackMenu(
     InfernoMenuLabel(
       LucideIcons.play,
       'Reproducir desde aquí',
-      onTap: () => Navigator.pop(ctx, true),
+      onTap: () => Navigator.pop(ctx, 'play'),
     ),
     InfernoMenuLabel(
       LucideIcons.info,
       'Información',
-      onTap: () => Navigator.pop(ctx, false),
+      onTap: () => Navigator.pop(ctx, 'info'),
     ),
+    if (player?.songAction != null)
+      InfernoMenuLabel(
+        LucideIcons.trash2,
+        'Eliminar canción',
+        onTap: () => Navigator.pop(ctx, 'delete'),
+      ),
   ],
 );
+
+class CollectionFavorite extends StatelessWidget {
+  const CollectionFavorite({
+    super.key,
+    required this.id,
+    required this.activity,
+    required this.playback,
+  });
+  final String id;
+  final ValueListenable<LibraryActivity> activity;
+  final PlaybackController playback;
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder(
+    valueListenable: activity,
+    builder: (context, data, _) {
+      final selected = data.favorites.contains(id);
+      return IconButton(
+        tooltip: selected ? 'Quitar de favoritos' : 'Marcar como favorito',
+        icon: Icon(
+          selected ? LucideIcons.heartMinus : LucideIcons.heart,
+          color: selected ? Inferno.red : null,
+        ),
+        onPressed: () async {
+          try {
+            await playback.favorites([id], !selected);
+          } on Exception {
+            if (context.mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(
+                  content: Text('No se pudo actualizar favoritos.'),
+                ),
+              );
+            }
+          }
+        },
+      );
+    },
+  );
+}

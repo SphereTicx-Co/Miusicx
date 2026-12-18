@@ -5,7 +5,7 @@ import '../../../app/theme/app_theme.dart';
 import '../../../app/theme/inferno_widgets.dart';
 import '../../albums/domain/music_album.dart';
 import '../../playback/presentation/playback_controller.dart';
-import '../data/artist_portraits.dart';
+
 import '../domain/library_activity.dart';
 import '../domain/library_catalog.dart';
 import '../domain/local_track.dart';
@@ -49,48 +49,6 @@ class ArtistsScreen extends StatefulWidget {
 
 class _ArtistsScreenState extends State<ArtistsScreen> {
   var _sort = _ArtistSort.all;
-  final _portraits = const ArtistPortraits();
-  int _portraitRevision = 0;
-
-  Future<void> _showPortraitSettings() async {
-    try {
-      final enabled = await _portraits.downloadsEnabled();
-      if (!mounted) return;
-      final selected = await showDialog<bool>(
-        context: context,
-        builder: (context) => AlertDialog(
-          title: const Text('Imágenes de artistas'),
-          content: const Text(
-            'Miusicx consulta el nombre del artista en Wikimedia cuando hay '
-            'Internet y guarda los retratos verificados para verlos sin conexión.',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(),
-              child: const Text('Cancelar'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(context).pop(!enabled),
-              child: Text(
-                enabled ? 'Desactivar descargas' : 'Activar descargas',
-              ),
-            ),
-          ],
-        ),
-      );
-      if (selected == null || !mounted) return;
-      await _portraits.setDownloadsEnabled(selected);
-      if (mounted) setState(() => _portraitRevision++);
-    } on Exception {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('No se pudo cambiar la descarga de imágenes.'),
-        ),
-      );
-    }
-  }
-
   final _scroll = ScrollController();
   late final _alphabetic = alphabetical(widget.catalog.artists, (a) => a.name);
   late final _sections = sectionsOf(
@@ -153,11 +111,6 @@ class _ArtistsScreenState extends State<ArtistsScreen> {
               icon: const Icon(LucideIcons.search, size: 21),
             ),
             IconButton(
-              tooltip: 'Imágenes de artistas',
-              onPressed: _showPortraitSettings,
-              icon: const Icon(LucideIcons.image, size: 21),
-            ),
-            IconButton(
               tooltip: 'Ajustes',
               onPressed: widget.onSettings,
               icon: const Icon(LucideIcons.settings, size: 21),
@@ -214,7 +167,7 @@ class _ArtistsScreenState extends State<ArtistsScreen> {
                                 horizontal: Inferno.gutter,
                               ),
                               leading: ArtistCover(
-                                key: ValueKey((artist.name, _portraitRevision)),
+                                key: ValueKey(artist.name),
                                 artist: artist,
                                 artwork: widget.playback.libraryArtwork,
                               ),
@@ -280,9 +233,15 @@ class _ArtistDetailState extends State<ArtistDetail> {
     return Scaffold(
       appBar: AppBar(
         actions: [
+          CollectionFavorite(
+            id: 'artist:${artist.name.toLowerCase()}',
+            activity: widget.activity,
+            playback: widget.playback,
+          ),
           IconButton(
             tooltip: 'Buscar música',
-            onPressed: () => widget.playback.browseTracks!(tracks, {}),
+            onPressed: () =>
+                widget.playback.browseTracks!(tracks, {}, hidePlayback: true),
             icon: const Icon(LucideIcons.search, size: 21),
           ),
         ],

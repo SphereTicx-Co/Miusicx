@@ -1,7 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../playback/data/music_lookup.dart';
-import '../data/artist_portraits.dart';
+
 import '../data/resource_cache.dart';
 import 'collection_widgets.dart';
 
@@ -15,7 +15,7 @@ class CacheSettings extends StatefulWidget {
 class _CacheSettingsState extends State<CacheSettings> {
   static const categories = {
     'covers': 'Carátulas, miniaturas y colores',
-    'portraits': 'Retratos de artistas',
+
     'collages': 'Collages',
     'queries': 'Búsquedas',
     'images': 'Imágenes en línea',
@@ -51,7 +51,7 @@ class _CacheSettingsState extends State<CacheSettings> {
       if (!mounted) return;
       if (method == 'clear') {
         MusicLookup.clear();
-        ArtistPortraits.clear();
+
         widget.onCleared?.call();
         PaintingBinding.instance.imageCache.clear();
       }

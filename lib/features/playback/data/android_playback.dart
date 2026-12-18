@@ -16,6 +16,7 @@ class AndroidPlayback {
   ) {
     final data = event as Map<Object?, Object?>;
     return PlaybackState(
+      temporary: data['temporary'] == true,
       status: PlaybackStatus.values.byName(data['status'] as String),
       title: data['title'] as String?,
       artist: data['artist'] as String?,
@@ -35,6 +36,9 @@ class AndroidPlayback {
       canNext: data['canNext'] == true,
       repeat: PlaybackRepeat.values.byName(data['repeat'] as String? ?? 'off'),
       shuffled: data['shuffled'] == true,
+      sleepMs: data['sleepMs'] as int? ?? 0,
+      sleepSongs: data['sleepSongs'] as int? ?? 0,
+      sleepFade: data['sleepFade'] as int? ?? 0,
       position: Duration(milliseconds: data['positionMs'] as int),
       duration: Duration(milliseconds: data['durationMs'] as int),
       awaitingFocus: data['awaitingFocus'] == true,
@@ -42,6 +46,14 @@ class AndroidPlayback {
     );
   });
 
+  Future<String?> recentSleep() =>
+      _commands.invokeMethod<String>('recentSleep');
+  Future<void> sleep(int minutes, int count, int fade) =>
+      _commands.invokeMethod<void>('sleep', {
+        'minutes': minutes,
+        'count': count,
+        'fade': fade,
+      });
   Future<void> playQueue(
     List<LocalTrack> tracks,
     int index, {
@@ -81,10 +93,28 @@ class AndroidPlayback {
         'queueRevision': queueRevision,
       });
 
+  Future<void> editQueue(
+    String action,
+    int revision, {
+    String? id,
+    String? name,
+    int? from,
+    int? to,
+  }) => _commands.invokeMethod<void>('editQueue', {
+    'action': action,
+    'revision': revision,
+    'id': id,
+    'name': name,
+    'from': from,
+    'to': to,
+  });
+
   Future<void> clearQueue() => _commands.invokeMethod<void>('clearQueue');
   Future<void> pause() => _commands.invokeMethod<void>('pause');
   Future<void> resume() => _commands.invokeMethod<void>('resume');
   Future<void> stop() => _commands.invokeMethod<void>('stop');
+  Future<void> closeTemporary(String token) =>
+      _commands.invokeMethod<void>('closeTemporary', token);
   Future<void> previous() => _commands.invokeMethod<void>('previous');
   Future<void> next() => _commands.invokeMethod<void>('next');
   Future<void> seek(Duration position) => _commands.invokeMethod<void>('seek', {
@@ -113,6 +143,9 @@ class AndroidPlayback {
     final snapshot = await _commands.invokeMapMethod<String, Object?>('queue');
     final rows = (snapshot?['entries'] as List<Object?>?) ?? const [];
     return (
+      names: (snapshot?['names'] as Map?)?.cast<String, String>() ?? const {},
+      current: snapshot?['current'] as String? ?? 'main',
+      stopAfter: snapshot?['stopAfter'] == true,
       revision: snapshot?['revision'] as int? ?? -1,
       entries: [
         for (final row in rows.whereType<Map<Object?, Object?>>())

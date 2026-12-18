@@ -18,8 +18,10 @@ class IndexedCollection extends StatefulWidget {
     this.sections = const [],
     this.leading = const [],
     this.itemExtent,
+    this.sliverBuilder,
     this.shuffle,
     this.storageKey,
+    this.physics,
   });
 
   final ScrollController controller;
@@ -28,8 +30,11 @@ class IndexedCollection extends StatefulWidget {
   final List<Section> sections;
   final List<Widget> leading;
   final double? itemExtent;
+  final Widget Function(int start, int count, IndexedWidgetBuilder builder)?
+  sliverBuilder;
   final VoidCallback? shuffle;
   final String? storageKey;
+  final ScrollPhysics? physics;
 
   @override
   State<IndexedCollection> createState() => _IndexedCollectionState();
@@ -97,6 +102,9 @@ class _IndexedCollectionState extends State<IndexedCollection> {
   Widget _rows(int start, int end) {
     Widget row(BuildContext context, int index) =>
         widget.itemBuilder(context, start + index);
+    if (widget.sliverBuilder case final build?) {
+      return build(start, end - start, row);
+    }
     final extent = widget.itemExtent;
     return extent == null
         ? SliverList.builder(itemCount: end - start, itemBuilder: row)
@@ -207,10 +215,8 @@ class _IndexedCollectionState extends State<IndexedCollection> {
                   foregroundColor: Inferno.background,
                   child: Text(
                     letter,
-                    style: const TextStyle(
-                      fontWeight: FontWeight.bold,
-                      fontSize: 22,
-                    ),
+                    style: Theme.of(context).textTheme.headlineSmall
+                        ?.copyWith(color: Inferno.background),
                   ),
                 ),
               ),
@@ -232,6 +238,7 @@ class _IndexedCollectionState extends State<IndexedCollection> {
             behavior: ScrollConfiguration.of(context)
                 .copyWith(scrollbars: false),
             child: CustomScrollView(
+              physics: widget.physics,
               key: widget.storageKey == null
                   ? null
                   : PageStorageKey(widget.storageKey!),

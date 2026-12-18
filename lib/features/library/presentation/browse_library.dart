@@ -124,8 +124,21 @@ class _BrowseLibraryState extends State<BrowseLibrary> {
         'Añadir a playlist',
         onTap: () => Navigator.pop(ctx, 'list'),
       ),
+      if (tracks.length == 1)
+        InfernoMenuLabel(
+          LucideIcons.trash2,
+          'Eliminar canción',
+          onTap: () => Navigator.pop(ctx, 'delete'),
+        ),
     ],
     onSelected: (action) async {
+      if (action == 'delete') {
+        await widget.playback.songAction?.call(
+          tracks.single.uri.toString(),
+          'delete',
+        );
+        return;
+      }
       if (action == 'queue') {
         await widget.playback.append(tracks);
         return;
@@ -223,6 +236,7 @@ class _BrowseLibraryState extends State<BrowseLibrary> {
               onPressed: () => widget.playback.browseTracks!(
                 index ? widget.catalog.tracks : songs,
                 {},
+                hidePlayback: widget.folders && path.isEmpty,
               ),
             ),
             if (songs.isNotEmpty) _menu(songs),
@@ -232,7 +246,7 @@ class _BrowseLibraryState extends State<BrowseLibrary> {
         body: SafeArea(
           child: InfernoWidth(
             child: CollectionScrollView(
-              tracks: songs,
+              tracks: widget.folders && path.isEmpty ? const [] : songs,
               playback: widget.playback,
               key: PageStorageKey(jsonEncode(path)),
               slivers: [
@@ -261,7 +275,8 @@ class _BrowseLibraryState extends State<BrowseLibrary> {
                               value: recursive,
                               onChanged: (v) => setState(() => recursive = v),
                             ),
-                          if (songs.isNotEmpty)
+                          if (songs.isNotEmpty &&
+                              (!widget.folders || path.isNotEmpty))
                             CollectionPlayButton(
                               tracks: songs,
                               playback: widget.playback,

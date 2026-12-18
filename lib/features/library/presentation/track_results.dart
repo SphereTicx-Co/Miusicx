@@ -26,9 +26,11 @@ class TrackResults extends StatefulWidget {
     this.lists, {
     this.alphabetical = false,
     this.selectionOnly = false,
+    this.hideSelection = false,
+    this.hidePlayback = false,
     super.key,
   });
-  final bool alphabetical, selectionOnly;
+  final bool alphabetical, selectionOnly, hideSelection, hidePlayback;
   final List<LocalTrack> tracks;
   final Set<String> initial;
   final LibraryController library;
@@ -120,7 +122,6 @@ class _ResultsState extends State<TrackResults> {
     setState(() {
       rows = found;
       sections = sectionsFor(found);
-      selected.retainAll(found.map((t) => t.id).toSet());
     });
   }
 
@@ -153,12 +154,14 @@ class _ResultsState extends State<TrackResults> {
     if (busy) return;
     if (key == 'all' || key == 'invert' || key == 'none') {
       change({
+        if (key != 'none')
+          ...selected.difference(rows.map((t) => t.id).toSet()),
         for (final t in rows)
           if (key == 'all' || key == 'invert' && !selected.contains(t.id)) t.id,
       });
       return;
     }
-    final tracks = rows.where((t) => selected.contains(t.id)).toList();
+    final tracks = widget.tracks.where((t) => selected.contains(t.id)).toList();
     if (tracks.isEmpty) return;
     final player = widget.player;
     setState(() => busy = true);
@@ -175,7 +178,7 @@ class _ResultsState extends State<TrackResults> {
         case 'list':
           await choosePlaylist(context, widget.lists, selected.toList());
         case 'share':
-          await shareTracks(tracks);
+          await shareTracks(context, tracks);
       }
     } catch (_) {
       if (mounted) {
@@ -196,7 +199,7 @@ class _ResultsState extends State<TrackResults> {
   @override
   Widget build(BuildContext context) {
     final title = selecting
-        ? '${selected.length} de ${rows.length}'
+        ? '${selected.length} de ${widget.tracks.length}'
         : songCount(rows.length);
     return CallbackShortcuts(
       bindings: {
@@ -235,13 +238,13 @@ class _ResultsState extends State<TrackResults> {
                         : () => criteria.show(context, index!, apply),
                     icon: const Icon(LucideIcons.slidersHorizontal),
                   ),
-                if (!selecting)
+                if (!selecting && !widget.hideSelection)
                   IconButton(
                     tooltip: 'Seleccionar',
                     onPressed: () => change({}),
                     icon: const Icon(LucideIcons.listChecks),
                   )
-                else
+                else if (selecting)
                   InfernoMenuButton<String>(
                     enabled: !busy,
                     tooltip: 'Acciones de selección',
@@ -291,7 +294,7 @@ class _ResultsState extends State<TrackResults> {
                 child: IndexedCollection(
                   controller: scroll,
                   sections: sections,
-                  shuffle: selecting || rows.isEmpty
+                  shuffle: widget.hidePlayback || selecting || rows.isEmpty
                       ? null
                       : () => shuffleCollection(widget.player, rows),
                   leading: [
@@ -342,7 +345,9 @@ class _ResultsState extends State<TrackResults> {
                               ),
                             if (index == null || busy)
                               const LinearProgressIndicator(),
-                            if (!selecting && rows.isNotEmpty)
+                            if (!widget.hidePlayback &&
+                                !selecting &&
+                                rows.isNotEmpty)
                               CollectionPlayButton(
                                 tracks: rows,
                                 playback: widget.player,
@@ -371,7 +376,7 @@ class _ResultsState extends State<TrackResults> {
                     }
 
                     return SelectableTrack(
-                      key: ValueKey(t.id),
+                      key: ValueKey((t.id, i)),
                       track: t,
                       tracks: rows,
                       selected: selected,

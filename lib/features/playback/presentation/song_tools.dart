@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
-import 'package:flutter/services.dart' show MethodChannel, PlatformException;
+import 'package:flutter/services.dart'
+    show MethodChannel, PlatformException, Clipboard, ClipboardData;
 import 'package:lucide_flutter/lucide_flutter.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -11,6 +12,8 @@ import '../../library/domain/local_track.dart';
 import 'playback_controller.dart';
 import 'playback_cover.dart';
 import 'song_lookup.dart';
+import '../data/music_lookup.dart';
+import '../domain/music_query.dart' show musicKey;
 
 const _files = MethodChannel('com.sphereticx.miusicx/song');
 const _player = MethodChannel('com.sphereticx.miusicx/playback');
@@ -24,26 +27,161 @@ const fields = {
   'trackNumber': 'Pista',
   'discNumber': 'Disco',
   'composer': 'Compositor',
+  'isrc': 'ISRC',
+  'mbid': 'MBID de grabación',
 };
 String _message(Object e) => e is PlatformException
     ? e.message ?? 'Archivo no disponible'
     : e is StateError
     ? e.message
     : 'Operación no disponible en este dispositivo.';
-Future<void> shareTracks(List<LocalTrack> tracks) async {
-  final songs = [
-    for (final t in tracks)
-      {
-        'uri': t.uri.toString(),
-        'title': t.title,
-        'artist': t.artist,
-        'album': t.album,
-      },
-  ];
-  await _files.invokeMethod<void>('share', {
-    ...songs.first,
-    if (songs.length > 1) 'songs': songs,
-  });
+Future<void> shareTracks(BuildContext context, List<LocalTrack> tracks) =>
+    _share(context, [
+      for (final t in tracks)
+        {
+          'uri': t.uri.toString(),
+          'title': t.title,
+          'artist': t.artist,
+          'album': t.album,
+          'year': t.year,
+          'duration': t.duration?.inMilliseconds,
+        },
+    ]);
+
+String _description(Map<String, Object?> song) {
+  final parts = <String>[];
+  for (final key in ['title', 'artist', 'album', 'year']) {
+    final value = song[key]?.toString().trim() ?? '';
+    if (value.isEmpty ||
+        RegExp(
+          r'^(?:<unknown>|unknown(?: artist| album| title)?|(?:artista |álbum |título )?desconocid[oa]|sin título|n/a|null|[-—])$',
+          caseSensitive: false,
+        ).hasMatch(value)) {
+      continue;
+    }
+    if (key == 'year' && !RegExp(r'^[1-9]\d{3}$').hasMatch(value)) continue;
+    parts.add(key == 'title' ? value : '${fields[key]}: $value');
+  }
+  final ms = int.tryParse('${song['duration']}') ?? 0;
+  if (ms > 0) {
+    parts.add('Duración: ${formatMediaTime(Duration(milliseconds: ms))}');
+  }
+  return parts.join('\n');
+}
+
+Future<void> _share(
+  BuildContext context,
+  List<Map<String, Object?>> songs, {
+  bool readTags = false,
+}) async {
+  if (songs.isEmpty) return;
+  final mode = await showInfernoPanel<String>(
+    context,
+    builder: (ctx) => SingleChildScrollView(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const InfernoPanelTitle('Compartir'),
+          InfernoMenuButton.divider,
+          for (final (id, label, icon) in [
+            ('both', 'Audio e información', LucideIcons.share2),
+            ('audio', 'Solo audio', LucideIcons.music),
+            ('info', 'Solo información', LucideIcons.info),
+            ('copy', 'Copiar información', LucideIcons.copy),
+          ])
+            InfernoMenuLabel(icon, label, onTap: () => Navigator.pop(ctx, id)),
+          Text(
+            'Comparte solo contenido que tengas derecho a distribuir.',
+            style: Theme.of(ctx).textTheme.bodySmall,
+          ),
+        ],
+      ),
+    ),
+  );
+  if (mode == null || !context.mounted) return;
+  final uris = songs.map((s) => s['uri'] as String).toList();
+  if (readTags && mode != 'audio') {
+    try {
+      final info = await _info(uris.first);
+      for (final key in ['title', 'artist', 'album', 'year', 'duration']) {
+        if (info[key] != null) songs.first[key] = info[key];
+      }
+    } on PlatformException {
+      /* Keep the current playback metadata. */
+    }
+  }
+  if (!context.mounted) return;
+  final text = [
+    ...songs.map(_description).where((s) => s.isNotEmpty),
+    'Compartido desde Miusicx',
+  ].join('\n\n');
+  if (mode == 'copy') {
+    await Clipboard.setData(ClipboardData(text: text));
+    if (context.mounted) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('Información copiada')));
+    }
+    return;
+  }
+  Future<void> send(String kind) async {
+    await _files.invokeMethod<bool>('share', {
+      'uri': uris.first,
+      'uris': uris,
+      'mode': kind,
+      if (kind != 'audio') 'text': text,
+    });
+  }
+
+  if (mode != 'both') {
+    await send(mode);
+    return;
+  }
+  final split = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: const Text('Audio e información'),
+      content: const Text(
+        'Algunas apps omiten la carátula o el texto al recibir audio. En dos pasos puedes compartir primero la información y después el audio original.',
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(ctx, true),
+          child: const Text('En dos pasos'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(ctx, false),
+          child: const Text('Compartir juntos'),
+        ),
+      ],
+    ),
+  );
+  if (split == null || !context.mounted) return;
+  if (!split) {
+    await send('both');
+    return;
+  }
+  await send('info');
+  if (!context.mounted) return;
+  final next = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: const Text('¿Compartir ahora el audio?'),
+      content: const Text(
+        'Elige de nuevo el destino para el archivo original.',
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(ctx),
+          child: const Text('Cancelar'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(ctx, true),
+          child: const Text('Compartir audio'),
+        ),
+      ],
+    ),
+  );
+  if (next == true && context.mounted) await send('audio');
 }
 
 Future<void> choosePlaylist(
@@ -51,65 +189,67 @@ Future<void> choosePlaylist(
   PlaylistController lists,
   List<String> ids,
 ) async {
-  final selected = await showInfernoPanel<int>(
+  final targets = <int>{};
+  final manual = lists.lists.where((list) => list.rule == null).toList();
+  final included = {
+    for (final list in manual)
+      if (ids.every(list.trackIds.toSet().contains)) list.id,
+  };
+  final selected = await showInfernoPanel<bool>(
     context,
-    builder: (ctx) => ListView.builder(
-      shrinkWrap: true,
-      itemCount: lists.lists.length + 2,
-      itemBuilder: (_, index) {
-        if (index == 0) {
-          return const InfernoPanelTitle(
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, update) => Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const InfernoPanelTitle(
             'Añadir a playlist',
             leading: Icon(LucideIcons.listPlus),
-          );
-        }
-        if (index == 1) {
-          return InfernoMenuLabel(
+          ),
+          InfernoMenuLabel(
             LucideIcons.plus,
             'Crear playlist',
-            onTap: () => Navigator.pop(ctx, -1),
-          );
-        }
-        final list = lists.lists[index - 2];
-        final included = ids.every(list.trackIds.toSet().contains);
-        return InfernoMenuLabel(
-          LucideIcons.listMusic,
-          list.name,
-          selected: included,
-          onTap: included ? null : () => Navigator.pop(ctx, list.id),
-        );
-      },
+            onTap: () => Navigator.pop(ctx, false),
+          ),
+          Flexible(
+            child: ListView.builder(
+              shrinkWrap: true,
+              itemCount: manual.length,
+              itemBuilder: (_, i) {
+                final list = manual[i];
+                return CheckboxListTile(
+                  title: Text(list.name),
+                  value:
+                      targets.contains(list.id) || included.contains(list.id),
+                  onChanged: included.contains(list.id)
+                      ? null
+                      : (checked) => update(() {
+                          if (checked == true) {
+                            targets.add(list.id);
+                          } else {
+                            targets.remove(list.id);
+                          }
+                        }),
+                );
+              },
+            ),
+          ),
+          if (manual.isNotEmpty)
+            FilledButton(
+              onPressed: targets.isEmpty
+                  ? null
+                  : () => Navigator.pop(ctx, true),
+              child: Text('Añadir (${targets.length})'),
+            ),
+        ],
+      ),
     ),
   );
   if (selected == null || !context.mounted) return;
-  if (selected == -1) {
-    var name = '';
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Nueva playlist'),
-        content: TextField(
-          autofocus: true,
-          maxLength: 100,
-          onChanged: (v) => name = v.trim(),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancelar'),
-          ),
-          FilledButton(
-            onPressed: () {
-              if (name.isNotEmpty) Navigator.pop(ctx, true);
-            },
-            child: const Text('Crear'),
-          ),
-        ],
-      ),
-    );
-    if (ok != true) return;
+  if (!selected) {
+    final name = await askCollectionName(context, title: 'Nueva playlist');
+    if (name == null) return;
     if (await lists.create(name, trackIds: ids) != null) return;
-  } else if (await lists.add(selected, ids)) {
+  } else if (await lists.addMany(targets, ids)) {
     return;
   }
   throw StateError(lists.error ?? 'No se pudo guardar la playlist.');
@@ -117,6 +257,9 @@ Future<void> choosePlaylist(
 
 Future<Map<String, dynamic>> _info(String uri) async =>
     (await _files.invokeMapMethod<String, dynamic>('info', {'uri': uri}))!;
+
+Future<bool> deleteSongFile(String uri) async =>
+    await _files.invokeMethod<bool>('delete', {'uri': uri}) == true;
 
 class SongMenu extends StatelessWidget {
   const SongMenu({super.key, required this.controller});
@@ -126,9 +269,11 @@ class SongMenu extends StatelessWidget {
     ('Añadir a la cola', LucideIcons.listMusic, 'append'),
     ('Ir al álbum', LucideIcons.disc, 'album'),
     ('Ir al artista', LucideIcons.user, 'artist'),
+    ('Buscar información completa', LucideIcons.search, 'lookup'),
     ('Información de la canción', LucideIcons.info, 'info'),
     ('Ubicación del archivo', LucideIcons.folder, 'path'),
-    ('Compartir archivo', LucideIcons.share2, 'share'),
+    ('Compartir', LucideIcons.share2, 'share'),
+    ('Eliminar canción', LucideIcons.trash2, 'delete'),
   ];
   @override
   Widget build(BuildContext context) {
@@ -148,28 +293,40 @@ class SongMenu extends StatelessWidget {
         ),
       ),
       options: (ctx) => [
-        for (final (label, icon, key) in items) ...[
-          if (key == 'info') InfernoMenuButton.divider,
-          InfernoMenuLabel(icon, label, onTap: () => Navigator.pop(ctx, key)),
-        ],
+        for (final (label, icon, key) in items)
+          if (key != 'delete' || !song.temporary) ...[
+            if (key == 'info') InfernoMenuButton.divider,
+            InfernoMenuLabel(icon, label, onTap: () => Navigator.pop(ctx, key)),
+          ],
       ],
       onSelected: (key) async {
         if (uri == null) return;
         try {
+          if (key == 'lookup') {
+            await showInfernoPanel<void>(
+              context,
+              editor: true,
+              builder: (_) => _SongEditor(controller, uri, true, lookup: true),
+            );
+            return;
+          }
           if (key == 'append') {
             await controller.songAction!(uri, 'append');
             return;
           }
           if (key == 'share') {
             final state = controller.state;
-            await _files.invokeMethod('share', {
-              'uri': uri,
-              if (state.trackUri == uri) ...{
-                'title': state.title,
-                'artist': state.artist,
-                'album': state.album,
+            await _share(context, [
+              {
+                'uri': uri,
+                if (state.trackUri == uri) ...{
+                  'title': state.title,
+                  'artist': state.artist,
+                  'album': state.album,
+                  'duration': state.duration.inMilliseconds,
+                },
               },
-            });
+            ], readTags: true);
             return;
           }
           if (key != 'info' && key != 'path') {
@@ -246,7 +403,7 @@ class SongSurface extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final uri = controller.state.trackUri;
-    if (uri == null) return child;
+    if (uri == null || controller.state.temporary) return child;
     void open(bool edit) => showInfernoPanel<void>(
       context,
       editor: true,
@@ -282,7 +439,8 @@ class SongSurface extends StatelessWidget {
 }
 
 class _SongEditor extends StatefulWidget {
-  const _SongEditor(this.player, this.uri, this.edit);
+  const _SongEditor(this.player, this.uri, this.edit, {this.lookup = false});
+  final bool lookup;
   final PlaybackController player;
   final String uri;
   final bool edit;
@@ -293,6 +451,7 @@ class _SongEditor extends StatefulWidget {
 class _EditorState extends State<_SongEditor> {
   final inputs = {for (final key in fields.keys) key: TextEditingController()};
   Map<String, dynamic>? data;
+  String? pendingCover;
   bool busy = false, write = false;
   final scroll = ScrollController();
   void showTop() {
@@ -318,6 +477,7 @@ class _EditorState extends State<_SongEditor> {
         e.value.text = info[e.key]?.toString() ?? '';
       }
       setState(() => data = info);
+      if (widget.lookup) await find();
     } catch (e) {
       if (mounted) {
         setState(() => error = _message(e));
@@ -362,19 +522,10 @@ class _EditorState extends State<_SongEditor> {
     }
   }
 
-  String get query {
-    final terms = [
-      'title',
-      'artist',
-      'album',
-    ].map((k) => inputs[k]!.text.trim()).where((v) => v.isNotEmpty).toSet();
-    if (inputs['title']!.text.isEmpty) {
-      terms.add(
-        (data!['name'] as String? ?? '').replaceFirst(RegExp(r'[.][^.]+$'), ''),
-      );
-    }
-    return terms.join(' ');
-  }
+  String get query => (data!['name'] as String? ?? '')
+      .split(RegExp(r'[/\\]'))
+      .last
+      .replaceFirst(RegExp(r'[.][^.]+$'), '');
 
   Future<void> find() async {
     FocusScope.of(context).unfocus();
@@ -384,6 +535,10 @@ class _EditorState extends State<_SongEditor> {
       builder: (_) => SongLookup(
         query,
         art: !widget.edit,
+        seconds:
+            (int.tryParse(data!['duration']?.toString() ?? '') ?? 0) ~/ 1000,
+        mbid: inputs['mbid']!.text.trim().toLowerCase(),
+        isrc: inputs['isrc']!.text.replaceAll('-', '').trim().toUpperCase(),
         title: inputs['title']!.text.trim(),
         artist: inputs['artist']!.text.trim(),
         album: inputs['album']!.text.trim(),
@@ -394,7 +549,103 @@ class _EditorState extends State<_SongEditor> {
       await action(() => art(selected['bytes'] as Uint8List));
       return;
     }
+    final candidates = <String, String>{
+      for (final key in fields.keys)
+        if (selected[key] case final String value
+            when value.trim().isNotEmpty &&
+                value.length <= 300 &&
+                value != inputs[key]!.text)
+          key: value,
+    };
+    final chosen = <String>{};
+    final trusted =
+        selected['match'] == 'Alta coincidencia' &&
+        (inputs['artist']!.text.isEmpty ||
+            musicKey(inputs['artist']!.text) ==
+                musicKey(selected['artist']?.toString() ?? '')) &&
+        (inputs['title']!.text.isEmpty ||
+            musicKey(inputs['title']!.text) ==
+                musicKey(selected['title']?.toString() ?? ''));
+    final accepted = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, update) => AlertDialog(
+          title: const Text('Comparar etiquetas'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  [
+                    selected['provider'] ?? 'Wikidata',
+                    selected['match'],
+                  ].join(' · '),
+                ),
+                if (candidates.isEmpty)
+                  const Text('No hay diferencias de texto.'),
+                if (trusted && candidates.isNotEmpty)
+                  TextButton(
+                    onPressed: () =>
+                        update(() => chosen.addAll(candidates.keys)),
+                    child: const Text('Seleccionar todos'),
+                  ),
+                for (final entry in candidates.entries)
+                  CheckboxListTile(
+                    contentPadding: EdgeInsets.zero,
+                    value: chosen.contains(entry.key),
+                    title: Text(fields[entry.key]!),
+                    subtitle: Text(
+                      '${inputs[entry.key]!.text.isEmpty ? "Sin valor" : inputs[entry.key]!.text} → ${entry.value}',
+                    ),
+                    onChanged: (v) => update(() {
+                      if (v == true) {
+                        chosen.add(entry.key);
+                      } else {
+                        chosen.remove(entry.key);
+                      }
+                    }),
+                  ),
+                if (selected['image'] case final String url)
+                  CheckboxListTile(
+                    contentPadding: EdgeInsets.zero,
+                    value: chosen.contains('image'),
+                    title: const Text('Carátula en Miusicx'),
+                    subtitle: const Text(
+                      'Solo si tienes permiso para guardarla.',
+                    ),
+                    secondary: _CoverPreview(url),
+                    onChanged: (v) => update(() {
+                      if (v == true) {
+                        chosen.add('image');
+                      } else {
+                        chosen.remove('image');
+                      }
+                    }),
+                  ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancelar'),
+            ),
+            FilledButton(
+              onPressed: chosen.isEmpty ? null : () => Navigator.pop(ctx, true),
+              child: const Text('Aplicar al editor'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || accepted != true) return;
+    setState(
+      () => pendingCover = chosen.contains('image')
+          ? selected['image'] as String
+          : null,
+    );
     for (final e in inputs.entries) {
+      if (!chosen.contains(e.key)) continue;
       final value = selected[e.key]?.toString().trim();
       if (value != null && value.isNotEmpty) e.value.text = value;
     }
@@ -479,8 +730,40 @@ class _EditorState extends State<_SongEditor> {
         throw StateError('Revisa el campo ${fields[k]}');
       }
     }
-    if (values.isEmpty) throw StateError('No hay cambios.');
-    return await call(write ? 'write' : 'save', {'values': values}) == true;
+    if (values.isEmpty && pendingCover == null) {
+      throw StateError('No hay cambios.');
+    }
+    if (values['isrc'] case final String code
+        when code.isNotEmpty &&
+            !RegExp(r'^[A-Z]{2}[A-Z0-9]{3}[0-9]{7}$').hasMatch(code)) {
+      throw StateError('Revisa el ISRC.');
+    }
+    if (values['mbid'] case final String id
+        when id.isNotEmpty &&
+            !RegExp(r'^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$')
+                .hasMatch(id)) {
+      throw StateError('Revisa el MBID.');
+    }
+    final url = pendingCover;
+    final image = url == null
+        ? null
+        : await MusicLookup().cover({'image': url});
+    if (values.isNotEmpty &&
+        await call(
+              write && values.keys.any((k) => k != 'mbid') ? 'write' : 'save',
+              {'values': values},
+            ) !=
+            true) {
+      return false;
+    }
+    if (image != null) {
+      await call('cover', {
+        'targets': {widget.uri: inputs['title']!.text},
+        'title': inputs['title']!.text,
+        'bytes': image,
+      });
+    }
+    return true;
   }
 
   static const icons = {
@@ -493,6 +776,8 @@ class _EditorState extends State<_SongEditor> {
     'albumArtist': LucideIcons.users,
     'discNumber': LucideIcons.disc,
     'composer': LucideIcons.pencil,
+    'isrc': LucideIcons.hash,
+    'mbid': LucideIcons.disc,
   };
 
   Widget field(String k) => Padding(
@@ -597,7 +882,18 @@ class _EditorState extends State<_SongEditor> {
                             ),
                     )
                   else if (edit) ...[
+                    if (pendingCover != null)
+                      ListTile(
+                        leading: _CoverPreview(pendingCover!),
+                        title: const Text('Carátula seleccionada'),
+                        trailing: IconButton(
+                          tooltip: 'Quitar selección',
+                          onPressed: () => setState(() => pendingCover = null),
+                          icon: const Icon(LucideIcons.x),
+                        ),
+                      ),
                     for (final k in icons.keys) field(k),
+                    const Text('El MBID se guarda solo en Miusicx.'),
                     InfernoMenuLabel(
                       LucideIcons.search,
                       'Buscar metadatos en Internet',
@@ -672,4 +968,32 @@ class _EditorState extends State<_SongEditor> {
       ),
     );
   }
+}
+
+class _CoverPreview extends StatefulWidget {
+  _CoverPreview(this.url) : super(key: ValueKey(url));
+  final String url;
+  @override
+  State<_CoverPreview> createState() => _CoverPreviewState();
+}
+
+class _CoverPreviewState extends State<_CoverPreview> {
+  final client = MusicLookup();
+  late final image = client.fetch(widget.url);
+  @override
+  void dispose() {
+    client.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => SizedBox.square(
+    dimension: 44,
+    child: FutureBuilder(
+      future: image,
+      builder: (_, s) => s.data == null
+          ? const Icon(LucideIcons.disc)
+          : Image.memory(s.data!, cacheWidth: 100),
+    ),
+  );
 }

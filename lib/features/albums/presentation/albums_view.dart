@@ -10,14 +10,9 @@ import '../../playback/presentation/mini_player.dart';
 import '../../playback/presentation/playback_controller.dart';
 import '../domain/music_album.dart';
 
-enum _AlbumSort {
-  name('A–Z'),
-  artist('Artistas'),
-  tracks('Más canciones');
-
-  const _AlbumSort(this.label);
-  final String label;
-}
+import '../../library/domain/alphabet.dart';
+import '../../library/presentation/indexed_collection.dart';
+import '../../library/data/android_music_library.dart';
 
 class AlbumsView extends StatefulWidget {
   const AlbumsView({
@@ -42,32 +37,54 @@ class AlbumsView extends StatefulWidget {
 }
 
 class _AlbumsViewState extends State<AlbumsView> {
-  var _sort = _AlbumSort.name;
-  var _grid = true;
-  late List<MusicAlbum> _albums = _sortedAlbums([...widget.albums]);
+  final _scroll = ScrollController();
+  var _grid = true, _changed = false;
+  late List<MusicAlbum> _albums;
+  late List<Section> _sections;
 
   @override
-  void didUpdateWidget(covariant AlbumsView oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (!identical(widget.albums, oldWidget.albums)) {
-      _albums = _sortedAlbums([...widget.albums]);
+  void initState() {
+    super.initState();
+    _sort();
+    _preference();
+  }
+
+  Future<void> _preference([bool? grid]) async {
+    if (grid != null) {
+      setState(() {
+        _changed = true;
+        _grid = grid;
+      });
+    }
+    try {
+      final stored = await const AndroidMusicLibrary().albumGrid(grid);
+      if (mounted && !_changed && stored != _grid) {
+        setState(() => _grid = stored);
+      }
+    } on Exception {
+      if (mounted && grid != null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('No se pudo guardar la vista.')),
+        );
+      }
     }
   }
 
-  List<MusicAlbum> _sortedAlbums(List<MusicAlbum> albums) {
-    int byName(MusicAlbum a, MusicAlbum b) {
-      final title = a.key.title.compareTo(b.key.title);
-      return title == 0 ? a.key.artist.compareTo(b.key.artist) : title;
-    }
+  void _sort() {
+    _albums = alphabetical(widget.albums, (a) => a.title);
+    _sections = sectionsOf(_albums.map((a) => alphabetKey(a.title)));
+  }
 
-    return albums..sort((a, b) {
-      final comparison = switch (_sort) {
-        _AlbumSort.name => 0,
-        _AlbumSort.artist => a.key.artist.compareTo(b.key.artist),
-        _AlbumSort.tracks => b.tracks.length.compareTo(a.tracks.length),
-      };
-      return comparison == 0 ? byName(a, b) : comparison;
-    });
+  @override
+  void didUpdateWidget(AlbumsView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(widget.albums, oldWidget.albums)) _sort();
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
   }
 
   void _open(MusicAlbum album) {
@@ -87,196 +104,206 @@ class _AlbumsViewState extends State<AlbumsView> {
 
   @override
   Widget build(BuildContext context) => InfernoWidth(
-    child: LayoutBuilder(
-      builder: (context, constraints) {
-        const padding = Inferno.gutter;
-        const gap = 10.0;
-        final contentWidth = (constraints.maxWidth - padding * 2).clamp(
-          1.0,
-          double.infinity,
-        );
-        final columns = (contentWidth / 98).floor().clamp(1, 4);
-        final tileWidth = (contentWidth - (columns - 1) * gap) / columns;
-        final scaler = MediaQuery.textScalerOf(context);
-        final labelHeight =
-            scaler.scale(15) * 1.5 +
-            scaler.scale(13) * 1.5 +
-            scaler.scale(11) * 1.5 +
-            8;
-        return CustomScrollView(
-          key: const PageStorageKey('albums'),
-          scrollCacheExtent: const ScrollCacheExtent.pixels(100),
-          slivers: [
-            SliverToBoxAdapter(
-              child: CollectionHeader(
-                title: 'Álbumes',
-                subtitle:
-                    '${_albums.length == 1 ? '1 álbum' : '${_albums.length} álbumes'}'
-                    ' · ${songCount(_albums.fold(0, (count, album) => count + album.tracks.length))}',
-                actions: Wrap(
-                  spacing: 6,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    for (final sort in _AlbumSort.values)
-                      ChoiceChip(
-                        label: Text(sort.label),
-                        selected: sort == _sort,
-                        showCheckmark: false,
-                        side: BorderSide.none,
-                        backgroundColor: Inferno.surface,
-                        selectedColor: Inferno.red,
-                        labelStyle: Theme.of(context).textTheme.labelSmall
-                            ?.copyWith(
-                              color: sort == _sort
-                                  ? Inferno.background
-                                  : Inferno.ink,
-                            ),
-                        labelPadding: const EdgeInsets.symmetric(horizontal: 5),
-                        padding: const EdgeInsets.symmetric(horizontal: 3),
-                        onSelected: (_) => setState(() {
-                          _sort = sort;
-                          _sortedAlbums(_albums);
-                        }),
+    child: IndexedCollection(
+      controller: _scroll,
+      storageKey: 'albums',
+      physics: const AlwaysScrollableScrollPhysics(),
+      sections: _sections,
+      itemCount: _albums.length,
+      itemBuilder: (context, i) => AlbumTile(
+        album: _albums[i],
+        artwork: widget.artwork,
+        onOpen: _open,
+        grid: _grid,
+      ),
+      sliverBuilder: (_, count, builder) =>
+          albumSliver(context, count, builder, grid: _grid),
+      leading: [
+        SliverToBoxAdapter(
+          child: CollectionHeader(
+            title: 'Álbumes',
+            subtitle:
+                '${_albums.length == 1 ? '1 álbum' : '${_albums.length} álbumes'}'
+                ' · ${songCount(_albums.fold(0, (count, album) => count + album.tracks.length))}',
+            actions: Wrap(
+              spacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Material(
+                  color: Inferno.surface,
+                  borderRadius: BorderRadius.circular(9),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      IconButton(
+                        tooltip: 'Vista de cuadrícula',
+                        isSelected: _grid,
+                        onPressed: () => _preference(true),
+                        icon: Icon(
+                          LucideIcons.layoutGrid,
+                          size: 18,
+                          color: _grid ? Inferno.red : Inferno.muted,
+                        ),
                       ),
-                    Material(
-                      color: Inferno.surface,
-                      borderRadius: BorderRadius.circular(9),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          IconButton(
-                            tooltip: 'Vista de cuadrícula',
-                            isSelected: _grid,
-                            onPressed: () => setState(() => _grid = true),
-                            icon: Icon(
-                              LucideIcons.layoutGrid,
-                              size: 18,
-                              color: _grid ? Inferno.red : Inferno.muted,
-                            ),
-                          ),
-                          IconButton(
-                            tooltip: 'Vista de lista',
-                            isSelected: !_grid,
-                            onPressed: () => setState(() => _grid = false),
-                            icon: Icon(
-                              LucideIcons.list,
-                              size: 18,
-                              color: !_grid ? Inferno.red : Inferno.muted,
-                            ),
-                          ),
-                        ],
+                      IconButton(
+                        tooltip: 'Vista de lista',
+                        isSelected: !_grid,
+                        onPressed: () => _preference(false),
+                        icon: Icon(
+                          LucideIcons.list,
+                          size: 18,
+                          color: !_grid ? Inferno.red : Inferno.muted,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        if (_albums.isEmpty)
+          const SliverToBoxAdapter(
+            child: Padding(
+              padding: EdgeInsets.all(Inferno.gutter),
+              child: Text('Las canciones con nombre de álbum aparecen aquí.'),
+            ),
+          ),
+      ],
+    ),
+  );
+}
+
+Widget albumSliver(
+  BuildContext context,
+  int count,
+  IndexedWidgetBuilder builder, {
+  bool grid = true,
+}) => SliverPadding(
+  padding: const EdgeInsets.symmetric(horizontal: Inferno.gutter),
+  sliver: !grid
+      ? SliverList.builder(itemCount: count, itemBuilder: builder)
+      : SliverLayoutBuilder(
+          builder: (context, constraints) {
+            const gap = 10.0;
+            final contentWidth = (constraints.crossAxisExtent).clamp(
+              1.0,
+              double.infinity,
+            );
+            final columns = (contentWidth / 98).floor().clamp(1, 4);
+            final tileWidth = (contentWidth - (columns - 1) * gap) / columns;
+            final scaler = MediaQuery.textScalerOf(context);
+            final labelHeight =
+                scaler.scale(15) * 1.5 +
+                scaler.scale(13) * 1.5 +
+                scaler.scale(11) * 1.5 +
+                8;
+
+            return SliverGrid.builder(
+              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: columns,
+                mainAxisSpacing: gap,
+                crossAxisSpacing: gap,
+                mainAxisExtent: tileWidth + labelHeight,
+              ),
+              itemCount: count,
+              itemBuilder: builder,
+            );
+          },
+        ),
+);
+
+class AlbumTile extends StatelessWidget {
+  const AlbumTile({
+    super.key,
+    required this.album,
+    required this.artwork,
+    required this.onOpen,
+    this.grid = true,
+  });
+  final MusicAlbum album;
+  final LibraryArtwork artwork;
+  final ValueChanged<MusicAlbum> onOpen;
+  final bool grid;
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      final coverSize = grid ? constraints.maxWidth : 58.0;
+      final future = artwork.album(album.key, album.tracks);
+      final cover = CollectionCover(
+        artwork: future,
+        size: coverSize,
+        radius: 9,
+        decodeToSize: true,
+      );
+      final artist = album.artist ?? 'Artista desconocido';
+      final count = songCount(album.tracks.length);
+      final typography = Theme.of(context).textTheme;
+      if (!grid) {
+        return ListTile(
+          leading: cover,
+          minTileHeight: 65,
+          contentPadding: EdgeInsets.zero,
+          title: Text(
+            album.title,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+          ),
+          subtitle: Text(
+            '$artist · $count',
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+          ),
+          trailing: const Icon(LucideIcons.chevronRight),
+          onTap: () => onOpen(album),
+        );
+      }
+
+      return Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: () => onOpen(album),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              cover,
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      album.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: typography.titleMedium,
+                    ),
+                    Text(
+                      artist,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: typography.bodyMedium?.copyWith(
+                        color: Inferno.muted,
+                      ),
+                    ),
+                    Text(
+                      count,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: typography.labelSmall?.copyWith(
+                        color: Inferno.muted,
                       ),
                     ),
                   ],
                 ),
               ),
-            ),
-            if (_albums.isEmpty)
-              const SliverToBoxAdapter(
-                child: Padding(
-                  padding: EdgeInsets.all(Inferno.gutter),
-                  child: Text(
-                    'Las canciones con nombre de álbum aparecen aquí.',
-                  ),
-                ),
-              ),
-            SliverPadding(
-              padding: const EdgeInsets.fromLTRB(padding, 0, padding, 16),
-              sliver: _grid
-                  ? SliverGrid.builder(
-                      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                        crossAxisCount: columns,
-                        mainAxisSpacing: gap,
-                        crossAxisSpacing: gap,
-                        mainAxisExtent: tileWidth + labelHeight,
-                      ),
-                      itemCount: _albums.length,
-                      itemBuilder: (_, index) =>
-                          _albumItem(context, _albums[index], tileWidth),
-                    )
-                  : SliverList.builder(
-                      itemCount: _albums.length,
-                      itemBuilder: (_, index) =>
-                          _albumItem(context, _albums[index], 58),
-                    ),
-            ),
-          ],
-        );
-      },
-    ),
-  );
-
-  Widget _albumItem(BuildContext context, MusicAlbum album, double coverSize) {
-    final future = widget.artwork.album(album.key, album.tracks);
-    final cover = CollectionCover(
-      artwork: future,
-      size: coverSize,
-      radius: 9,
-      decodeToSize: true,
-    );
-    final artist = album.artist ?? 'Artista desconocido';
-    final count = songCount(album.tracks.length);
-    final typography = Theme.of(context).textTheme;
-    if (!_grid) {
-      return ListTile(
-        leading: cover,
-        minTileHeight: 65,
-        contentPadding: EdgeInsets.zero,
-        title: Text(album.title, maxLines: 2, overflow: TextOverflow.ellipsis),
-        subtitle: Text(
-          '$artist · $count',
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
+            ],
+          ),
         ),
-        trailing: const Icon(LucideIcons.chevronRight),
-        onTap: () => _open(album),
       );
-    }
-
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(14),
-        onTap: () => _open(album),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            cover,
-            Padding(
-              padding: const EdgeInsets.only(top: 6),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    album.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: typography.titleMedium,
-                  ),
-                  Text(
-                    artist,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: typography.bodyMedium?.copyWith(
-                      color: Inferno.muted,
-                    ),
-                  ),
-                  Text(
-                    count,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: typography.labelSmall?.copyWith(
-                      color: Inferno.muted,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
+    },
+  );
 }
 
 class AlbumDetail extends StatelessWidget {
@@ -301,6 +328,20 @@ class AlbumDetail extends StatelessWidget {
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
       actions: [
+        CollectionFavorite(
+          id: MusicAlbum.favoriteId(keyValue),
+          activity: library.activity,
+          playback: playback,
+        ),
+        TrackSelectionButton(
+          playback,
+          () =>
+              MusicAlbum.find(
+                keyValue,
+                library.result?.tracks ?? const [],
+              )?.tracks ??
+              const [],
+        ),
         if (onSearch != null)
           IconButton(
             tooltip: 'Buscar música',
@@ -311,6 +352,7 @@ class AlbumDetail extends StatelessWidget {
                   )?.tracks ??
                   const [],
               {},
+              hidePlayback: true,
             ),
             icon: const Icon(LucideIcons.search),
           ),

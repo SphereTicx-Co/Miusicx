@@ -80,8 +80,7 @@ class InfernoHeading extends StatelessWidget {
         child: Text(
           title,
           textAlign: centered ? TextAlign.center : TextAlign.start,
-          style: Theme.of(context).textTheme.headlineMedium
-              ?.copyWith(fontWeight: FontWeight.w700, letterSpacing: -0.65),
+          style: Theme.of(context).textTheme.headlineMedium,
         ),
       ),
       if (subtitle case final text?) ...[
@@ -546,5 +545,46 @@ class InfernoMenuButton<T> extends StatelessWidget {
             );
             if (context.mounted && result != null) onSelected(result);
           },
+  );
+}
+
+Future<String?> askCollectionName(
+  BuildContext context, {
+  required String title,
+  String initial = '',
+}) {
+  var name = initial;
+  return showDialog<String>(
+    context: context,
+    builder: (context) => StatefulBuilder(
+      builder: (context, update) {
+        void submit(String value) {
+          if (value.trim().isNotEmpty) Navigator.pop(context, value.trim());
+        }
+
+        return AlertDialog(
+          title: Text(title),
+          content: TextFormField(
+            initialValue: initial,
+            autofocus: true,
+            maxLength: 80,
+            textInputAction: TextInputAction.done,
+            decoration: const InputDecoration(labelText: 'Nombre'),
+            onChanged: (value) => update(() => name = value),
+            onFieldSubmitted: submit,
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Cancelar'),
+            ),
+            FilledButton(
+              onPressed: name.trim().isEmpty ? null : () => submit(name),
+              child: const Text('Guardar'),
+            ),
+          ],
+        );
+      },
+    ),
   );
 }

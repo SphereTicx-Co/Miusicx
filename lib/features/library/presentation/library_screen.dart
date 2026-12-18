@@ -1,5 +1,7 @@
 import 'dart:math' show max;
 
+import 'package:flutter/services.dart' show PlatformException;
+
 import 'package:lucide_flutter/lucide_flutter.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -8,6 +10,7 @@ import '../../../app/theme/inferno_widgets.dart';
 import '../../albums/domain/music_album.dart';
 import '../../albums/presentation/albums_view.dart';
 import '../../playback/presentation/mini_player.dart';
+import '../../playback/presentation/now_playing_screen.dart';
 import '../../playback/presentation/playback_controller.dart';
 import '../../playlists/presentation/playlist_controller.dart';
 import '../../playlists/presentation/playlists_view.dart';
@@ -27,7 +30,8 @@ import 'library_controller.dart';
 import 'music_folders_screen.dart';
 
 class LibraryScreen extends StatefulWidget {
-  const LibraryScreen({super.key});
+  const LibraryScreen({super.key, this.temporaryLaunch = false});
+  final bool temporaryLaunch;
 
   @override
   State<LibraryScreen> createState() => _LibraryScreenState();
@@ -41,6 +45,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   final _playlists = PlaylistController();
   var _destination = InfernoDestination.home;
   LibraryScan? _coverSource;
+  final _sortKeys = <String, String>{};
   var _catalog = LibraryCatalog(const []);
   List<LocalTrack> get _songs => _catalog.tracks;
   List<Section> _sections = const [];
@@ -48,27 +53,75 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   void _syncLibrary() {
     final result = _controller.result;
-    if (result != null && !identical(_coverSource, result)) {
-      _artwork.updateTracks(result.tracks);
+    if (result != null && !identical(_coverSource?.tracks, result.tracks)) {
+      _artwork.updateTracks(
+        result.delta?.updates ?? result.tracks,
+        displaced: result.delta?.displaced,
+      );
       _coverSource = result;
       _indexLibrary(result);
     }
   }
 
   void _indexLibrary(LibraryScan result) {
+    final changed = result.delta?.ids;
+    if (changed == null) {
+      _sortKeys.clear();
+    } else {
+      for (final id in changed) {
+        _sortKeys.remove(id);
+      }
+    }
+    final patch = result.delta?.updates ?? result.tracks;
+    for (final track in patch) {
+      _sortKeys[track.id] = alphabetSortKey(track.title ?? 'Sin título');
+    }
+    String sortKey(LocalTrack track) => _sortKeys[track.id]!;
+    final sorted = sortedByAlphabetKey(patch, sortKey);
     _catalog = LibraryCatalog(
-      alphabetical(result.tracks, (t) => t.title ?? 'Sin título'),
+      changed == null
+          ? sorted
+          : mergeOrdered(
+              _songs.where((t) => !changed.contains(t.id)),
+              sorted,
+              sortKey,
+            ),
     );
-    _sections = sectionsOf(
-      _songs.map((t) => alphabetKey(t.title ?? 'Sin título')),
-    );
+    _sections = sortedSections(_songs, sortKey);
     _albums = null;
   }
 
   final _homeScroll = ScrollController();
   int _lastActivityRevision = 0;
+  Route<void>? _temporaryRoute;
+  bool _startedLibrary = false;
 
   void _onActivityChanged() {
+    if (_playback.state.temporary) {
+      if (_temporaryRoute == null) {
+        final route = MaterialPageRoute<void>(
+          builder: (_) => PopScope(
+            canPop: false,
+            onPopInvokedWithResult: (popped, _) {
+              if (!popped) _playback.closeTemporary();
+            },
+            child: NowPlayingScreen(controller: _playback),
+          ),
+        );
+        _temporaryRoute = route;
+        Navigator.of(context).push(route);
+      }
+      return;
+    }
+    final route = _temporaryRoute;
+    if (route != null) {
+      _temporaryRoute = null;
+      if (route.isActive) Navigator.of(context).removeRoute(route);
+    }
+    if (!_startedLibrary) {
+      _startedLibrary = true;
+      _controller.scan();
+    }
     final revision = _playback.state.activityRevision;
     if (revision == _lastActivityRevision) return;
     _lastActivityRevision = revision;
@@ -179,17 +232,29 @@ class _LibraryScreenState extends State<LibraryScreen> {
   @override
   void initState() {
     super.initState();
+    _playlists.bind(_controller);
+    _playlists.load();
     _controller.addListener(_syncLibrary);
-    _playback.browseTracks = (tracks, ids) => _push(
-      TrackResults(
-        tracks,
-        ids,
-        _controller,
-        _playback,
-        _playlists,
-        alphabetical: identical(tracks, _songs),
-      ),
-    );
+    _playback.browseTracks =
+        (
+          tracks,
+          ids, {
+          selectionOnly = false,
+          hideSelection = false,
+          hidePlayback = false,
+        }) => _push(
+          TrackResults(
+            tracks,
+            ids,
+            _controller,
+            _playback,
+            _playlists,
+            alphabetical: identical(tracks, _songs),
+            selectionOnly: selectionOnly,
+            hideSelection: hideSelection,
+            hidePlayback: hidePlayback,
+          ),
+        );
     _playback.albumTargets = (uri) {
       final song = _songs.where((t) => t.uri.toString() == uri).firstOrNull;
       final key = song == null ? null : MusicAlbum.keyFor(song);
@@ -201,7 +266,58 @@ class _LibraryScreenState extends State<LibraryScreen> {
     };
     _playback.songAction = (uri, action) async {
       final song = _songs.where((t) => t.uri.toString() == uri).firstOrNull;
+      if (song == null && action == 'delete') {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('La canción ya no está disponible en la biblioteca.'),
+          ),
+        );
+        return;
+      }
       if (song == null) throw StateError('Canción fuera de la biblioteca');
+      if (action == 'delete') {
+        final confirmed = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('¿Eliminar canción?'),
+            content: Text(
+              'Se eliminará «${song.title ?? "Sin título"}» del almacenamiento. Esto no se puede deshacer. Para autorizarlo, selecciona el mismo archivo en Android.',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Cancelar'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('Eliminar del almacenamiento'),
+              ),
+            ],
+          ),
+        );
+        if (!mounted || confirmed != true) return;
+        String message;
+        try {
+          if (_controller.busy) {
+            message = 'Espera a que termine la actualización.';
+          } else {
+            if (!await deleteSongFile(uri) || !mounted) return;
+            await _controller.scan();
+            if (!mounted) return;
+            if (_controller.result != null) _edits.value++;
+            message = _controller.result == null
+                ? 'Archivo eliminado. Actualiza la biblioteca.'
+                : 'Canción eliminada del almacenamiento.';
+          }
+        } on PlatformException catch (e) {
+          message = e.message ?? 'No se pudo eliminar la canción.';
+        }
+        if (mounted) {
+          ScaffoldMessenger.of(context)
+              .showSnackBar(SnackBar(content: Text(message)));
+        }
+        return;
+      }
       if (action == 'refresh') {
         await _controller.scan();
         if (!mounted) return;
@@ -234,7 +350,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
         _openArtist(artist);
       }
     };
-    _controller.scan();
+    if (!widget.temporaryLaunch) {
+      _startedLibrary = true;
+      _controller.scan();
+    }
     _playback.controls.addListener(_onActivityChanged);
     _playback.connect();
   }
@@ -287,25 +406,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
         appBar: AppBar(
           title: const InfernoWordmark(),
           actions: [
-            IconButton(
-              tooltip: 'Seleccionar',
-              icon: const Icon(LucideIcons.listChecks),
-              onPressed: result == null || _controller.busy || _songs.isEmpty
-                  ? null
-                  : () {
-                      _push(
-                        TrackResults(
-                          _songs,
-                          {},
-                          _controller,
-                          _playback,
-                          _playlists,
-                          alphabetical: true,
-                          selectionOnly: true,
-                        ),
-                      );
-                    },
-            ),
+            if (_destination == InfernoDestination.home)
+              TrackSelectionButton(
+                _playback,
+                () => _songs,
+                enabled: !_controller.busy && _songs.isNotEmpty,
+              ),
             IconButton(
               tooltip: 'Buscar música',
               onPressed: result == null || _controller.busy ? null : _search,
@@ -320,60 +426,88 @@ class _LibraryScreenState extends State<LibraryScreen> {
           ],
         ),
         body: SafeArea(
-          child: TweenAnimationBuilder<double>(
-            key: ValueKey(_destination),
-            tween: Tween(begin: 0.0, end: 1.0),
-            duration: Inferno.motion(context),
-            curve: Curves.easeOut,
-            builder: (_, value, child) => Opacity(opacity: value, child: child),
-            child: switch (_destination) {
-              InfernoDestination.home ||
-              InfernoDestination.albums when _controller.busy => const Center(
-                child: CircularProgressIndicator(
-                  semanticsLabel: 'Buscando canciones',
-                ),
-              ),
-              InfernoDestination.home => _buildLibrary(result),
-              InfernoDestination.albums => AlbumsView(
-                library: _controller,
-                albums: result == null
-                    ? const []
-                    : (_albums ??= MusicAlbum.group(result.tracks)),
-                artwork: _artwork,
-                detailDock: _detailDock(InfernoDestination.albums),
-                onSearch: _search,
-                playback: _playback,
-              ),
-              InfernoDestination.playlists => PlaylistsView(
-                playlists: _playlists,
-                library: _controller,
-                artwork: _artwork,
-                detailDock: _detailDock(InfernoDestination.playlists),
-                onSearch: _search,
-                playback: _playback,
-              ),
-              InfernoDestination.library => LibraryOverview(
-                result: result,
-                controller: _controller,
-                playback: _playback,
-                catalog: result == null ? LibraryCatalog(const []) : _catalog,
-                onArtists: () => _push(
-                  _live(
-                    () => ArtistsScreen(
-                      catalog: _catalog,
-                      activity: _controller.activity,
-                      playback: _playback,
-                      dock: _detailDock(InfernoDestination.library),
-                      onSearch: _search,
-                      onSettings: _openSettingsFromDetail,
-                      onArtist: _openArtist,
+          child: RefreshIndicator(
+            color: Inferno.red,
+            backgroundColor: Inferno.surface,
+            semanticsLabel: 'Actualizando biblioteca',
+            onRefresh: () async {
+              final message = await _controller.refresh();
+              if (message != null && context.mounted) {
+                ScaffoldMessenger.of(context)
+                    .showSnackBar(SnackBar(content: Text(message)));
+              }
+            },
+            child: TweenAnimationBuilder<double>(
+              key: ValueKey(_destination),
+              tween: Tween(begin: 0.0, end: 1.0),
+              duration: Inferno.motion(context),
+              curve: Curves.easeOut,
+              builder: (_, value, child) =>
+                  Opacity(opacity: value, child: child),
+              child: switch (_destination) {
+                InfernoDestination.home || InfernoDestination.albums
+                    when _controller.busy && !_controller.refreshing =>
+                  const Center(
+                    child: CircularProgressIndicator(
+                      semanticsLabel: 'Buscando canciones',
                     ),
                   ),
+                InfernoDestination.home => _buildLibrary(result),
+                InfernoDestination.albums => AlbumsView(
+                  library: _controller,
+                  albums: result == null
+                      ? const []
+                      : (_albums ??= MusicAlbum.group(result.tracks)),
+                  artwork: _artwork,
+                  detailDock: _detailDock(InfernoDestination.albums),
+                  onSearch: _search,
+                  playback: _playback,
                 ),
-                onFolders: _controller.busy ? null : () => _browse(true),
-                onGenres: () => _browse(false),
-              ),
-            },
+                InfernoDestination.playlists => PlaylistsView(
+                  playlists: _playlists,
+                  library: _controller,
+                  artwork: _artwork,
+                  detailDock: _detailDock(InfernoDestination.playlists),
+                  onSearch: _search,
+                  playback: _playback,
+                ),
+                InfernoDestination.library => LibraryOverview(
+                  onAlbum: _openAlbum,
+                  onArtist: _openArtist,
+                  playlists: _playlists,
+                  onPlaylist: (id) => _push(
+                    PlaylistDetail(
+                      id: id,
+                      playlists: _playlists,
+                      library: _controller,
+                      artwork: _artwork,
+                      playback: _playback,
+                      dock: _detailDock(InfernoDestination.playlists),
+                      onSearch: _search,
+                    ),
+                  ),
+                  result: result,
+                  controller: _controller,
+                  playback: _playback,
+                  catalog: result == null ? LibraryCatalog(const []) : _catalog,
+                  onArtists: () => _push(
+                    _live(
+                      () => ArtistsScreen(
+                        catalog: _catalog,
+                        activity: _controller.activity,
+                        playback: _playback,
+                        dock: _detailDock(InfernoDestination.library),
+                        onSearch: _search,
+                        onSettings: _openSettingsFromDetail,
+                        onArtist: _openArtist,
+                      ),
+                    ),
+                  ),
+                  onFolders: _controller.busy ? null : () => _browse(true),
+                  onGenres: () => _browse(false),
+                ),
+              },
+            ),
           ),
         ),
       );
@@ -420,6 +554,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     return InfernoWidth(
       child: IndexedCollection(
         storageKey: 'songs',
+        physics: const AlwaysScrollableScrollPhysics(),
         controller: _homeScroll,
         sections: _sections,
         shuffle: tracks.isEmpty
@@ -503,38 +638,46 @@ class _LibraryMessage extends StatelessWidget {
       const Positioned.fill(child: InfernoBackdrop()),
       InfernoWidth(
         maxWidth: 460,
-        child: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(28),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (showMark) ...[
-                  Image.asset(
-                    Inferno.mark,
-                    width: 104,
-                    height: 104,
-                    cacheWidth: 260,
-                    excludeFromSemantics: true,
+        child: LayoutBuilder(
+          builder: (context, space) => SingleChildScrollView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(minHeight: space.maxHeight),
+              child: Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(28),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (showMark) ...[
+                        Image.asset(
+                          Inferno.mark,
+                          width: 104,
+                          height: 104,
+                          cacheWidth: 260,
+                          excludeFromSemantics: true,
+                        ),
+                        const SizedBox(height: 18),
+                      ],
+                      if (heading case final title?) ...[
+                        Text(
+                          title,
+                          textAlign: TextAlign.center,
+                          style: Theme.of(context).textTheme.headlineMedium,
+                        ),
+                        const SizedBox(height: 10),
+                      ],
+                      Text(
+                        message,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(color: Inferno.muted),
+                      ),
+                      const SizedBox(height: 22),
+                      action,
+                    ],
                   ),
-                  const SizedBox(height: 18),
-                ],
-                if (heading case final title?) ...[
-                  Text(
-                    title,
-                    textAlign: TextAlign.center,
-                    style: Theme.of(context).textTheme.headlineMedium,
-                  ),
-                  const SizedBox(height: 10),
-                ],
-                Text(
-                  message,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(color: Inferno.muted),
                 ),
-                const SizedBox(height: 22),
-                action,
-              ],
+              ),
             ),
           ),
         ),

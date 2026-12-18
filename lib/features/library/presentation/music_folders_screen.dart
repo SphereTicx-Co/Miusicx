@@ -1,14 +1,20 @@
+import '../../albums/domain/music_album.dart';
+import '../../playlists/presentation/playlist_controller.dart';
+import '../domain/library_activity.dart';
+
 import 'package:lucide_flutter/lucide_flutter.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../app/theme/app_theme.dart';
 import '../../../app/theme/inferno_widgets.dart';
 import '../../playback/presentation/mini_player.dart';
+import '../../playback/presentation/playback_queue_sheet.dart';
 import '../../playback/presentation/playback_controller.dart';
 import '../domain/library_scan.dart';
 import '../domain/library_catalog.dart';
 import '../domain/local_track.dart';
 import 'cache_settings.dart';
+import '../../playback/data/music_lookup.dart';
 import '../../playback/data/android_playback.dart';
 import 'collection_widgets.dart';
 import 'library_controller.dart';
@@ -205,6 +211,7 @@ class _FolderList extends StatelessWidget {
         ),
       ),
       const SliverToBoxAdapter(child: _ShuffleSettings()),
+      const SliverToBoxAdapter(child: _OfflineSetting()),
       SliverToBoxAdapter(child: CacheSettings(onCleared: onCacheCleared)),
     ],
   );
@@ -220,6 +227,10 @@ class LibraryOverview extends StatelessWidget {
     this.onFolders,
     required this.onArtists,
     required this.onGenres,
+    required this.playlists,
+    required this.onArtist,
+    required this.onAlbum,
+    required this.onPlaylist,
   });
 
   final LibraryScan? result;
@@ -229,6 +240,53 @@ class LibraryOverview extends StatelessWidget {
   final VoidCallback? onFolders;
   final VoidCallback onArtists;
   final VoidCallback onGenres;
+  final PlaylistController playlists;
+  final ValueChanged<LibraryArtist> onArtist;
+  final ValueChanged<MusicAlbum> onAlbum;
+  final ValueChanged<int> onPlaylist;
+
+  void _favorites(BuildContext context) {
+    final ids = controller.activity.value.favorites;
+    final items = <(IconData, String, VoidCallback)>[
+      for (final artist in catalog.artists)
+        if (ids.contains('artist:${artist.name.toLowerCase()}'))
+          (LucideIcons.mic, artist.name, () => onArtist(artist)),
+      for (final album in MusicAlbum.group(catalog.tracks))
+        if (ids.contains(MusicAlbum.favoriteId(album.key)))
+          (
+            LucideIcons.disc3,
+            '${album.title} · ${album.artist ?? "Sin artista"}',
+            () => onAlbum(album),
+          ),
+      for (final list in playlists.lists)
+        if (list.favorite)
+          (LucideIcons.listMusic, list.name, () => onPlaylist(list.id)),
+    ];
+    void songs() => _open(context, 'Favoritas', () => _collections.favorites);
+    if (items.isEmpty) {
+      songs();
+      return;
+    }
+    items.insert(0, (LucideIcons.heart, 'Canciones favoritas', songs));
+    showInfernoPanel<void>(
+      context,
+      builder: (ctx) => ListView.builder(
+        shrinkWrap: true,
+        itemCount: items.length,
+        itemBuilder: (_, i) {
+          final (icon, title, open) = items[i];
+          return InfernoMenuLabel(
+            icon,
+            title,
+            onTap: () {
+              Navigator.pop(ctx);
+              open();
+            },
+          );
+        },
+      ),
+    );
+  }
 
   void _open(
     BuildContext context,
@@ -291,14 +349,28 @@ class LibraryOverview extends StatelessWidget {
       ),
       (
         LucideIcons.clock,
-        'Añadidas recientemente',
-        songCount(added.length),
-        openAdded,
+        'Historial',
+        songCount(collections.recent.length),
+        () => _open(context, 'Historial', () => _collections.recent),
+      ),
+      (
+        LucideIcons.history,
+        'Tiempo escuchado',
+        formatMediaTime(
+          Duration(
+            milliseconds: collections.activity.listened.values.fold<int>(
+              0,
+              (a, b) => a + b,
+            ),
+          ),
+        ),
+        () => _open(context, 'Estadísticas', () => _collections.popular),
       ),
     ];
     return InfernoWidth(
       child: ListView(
         key: const PageStorageKey('library-overview'),
+        physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.only(bottom: 12),
         children: [
           CollectionHeader(
@@ -382,7 +454,31 @@ class LibraryOverview extends StatelessWidget {
               shuffled: false,
             ),
           ),
+          if (!playback.state.hasTrack)
+            ListTile(
+              leading: const Icon(LucideIcons.listMusic),
+              title: const Text('Colas de reproducción'),
+              onTap: () => showPlaybackQueue(
+                context,
+                playback,
+                footer: SafeArea(
+                  top: false,
+                  child: MiniPlayer(controller: playback),
+                ),
+              ),
+            ),
           const CollectionSection(title: 'Colecciones inteligentes'),
+          if (catalog.duplicates.isNotEmpty)
+            ListTile(
+              leading: const Icon(LucideIcons.copy),
+              title: const Text('Posibles duplicados'),
+              subtitle: Text(songCount(catalog.duplicates.length)),
+              onTap: () => _open(
+                context,
+                'Posibles duplicados',
+                () => catalog.duplicates,
+              ),
+            ),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: Inferno.gutter),
             child: Material(
@@ -393,8 +489,7 @@ class LibraryOverview extends StatelessWidget {
                 title: const Text('Favoritas'),
                 subtitle: Text(songCount(collections.favorites.length)),
                 trailing: const Icon(LucideIcons.chevronRight, size: 18),
-                onTap: () =>
-                    _open(context, 'Favoritas', () => _collections.favorites),
+                onTap: () => _favorites(context),
               ),
             ),
           ),
@@ -405,6 +500,8 @@ class LibraryOverview extends StatelessWidget {
 }
 
 class _LibraryTracks extends StatelessWidget {
+  bool get _hasSelection =>
+      const {'Historial', 'Estadísticas', 'Más escuchadas'}.contains(title);
   const _LibraryTracks({
     required this.title,
     required this.songs,
@@ -414,7 +511,7 @@ class _LibraryTracks extends StatelessWidget {
 
   final String title;
   final List<LocalTrack> Function() songs;
-  final Listenable activity;
+  final ValueNotifier<LibraryActivity> activity;
   final PlaybackController playback;
 
   @override
@@ -422,10 +519,12 @@ class _LibraryTracks extends StatelessWidget {
     appBar: AppBar(
       title: Text(title),
       actions: [
+        if (_hasSelection) TrackSelectionButton(playback, songs),
         IconButton(
           tooltip: 'Buscar y filtrar',
           icon: const Icon(LucideIcons.search),
-          onPressed: () => playback.browseTracks!(songs(), {}),
+          onPressed: () =>
+              playback.browseTracks!(songs(), {}, hidePlayback: _hasSelection),
         ),
       ],
     ),
@@ -465,8 +564,32 @@ class _LibraryTracks extends StatelessWidget {
                     itemCount: tracks.length,
                     itemBuilder: (context, i) {
                       final track = tracks[i];
+                      String? description;
+                      if (title == 'Historial') {
+                        final date = DateTime.fromMillisecondsSinceEpoch(
+                          activity.value.tracks[track.id]!.played!,
+                        );
+                        final local = MaterialLocalizations.of(context);
+                        description =
+                            '${local.formatShortDate(date)} · ${local.formatTimeOfDay(TimeOfDay.fromDateTime(date))}';
+                      } else if (title == 'Estadísticas') {
+                        final data = activity.value;
+                        description =
+                            '${data.tracks[track.id]?.plays ?? 0} reproducciones · ${formatMediaTime(Duration(milliseconds: data.listened[track.id] ?? 0))}';
+                      }
+                      if (title == 'Posibles duplicados') {
+                        final document = track.uri.pathSegments.last;
+                        return ListTile(
+                          title: Text(track.title ?? 'Sin título'),
+                          subtitle: Text('$document · ${track.size} bytes'),
+                          leading: const Icon(LucideIcons.play),
+                          onTap: () =>
+                              playback.playQueue(tracks, i, shuffled: false),
+                        );
+                      }
                       return LibraryTrackTile(
                         scope: tracks,
+                        description: description,
                         player: playback,
                         key: ValueKey(track.id),
                         track: track,
@@ -541,5 +664,52 @@ class _ShuffleSettingsState extends State<_ShuffleSettings> {
           onTap: saving ? null : () => _update(mode),
         ),
     ],
+  );
+}
+
+class _OfflineSetting extends StatefulWidget {
+  const _OfflineSetting();
+  @override
+  State<_OfflineSetting> createState() => _OfflineSettingState();
+}
+
+class _OfflineSettingState extends State<_OfflineSetting> {
+  bool? enabled;
+  @override
+  void initState() {
+    super.initState();
+    read();
+  }
+
+  Future<void> read() async {
+    try {
+      final value = await MusicLookup.offline();
+      if (mounted) setState(() => enabled = value);
+    } on Exception {
+      return;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => SwitchListTile(
+    title: const Text('Modo sin conexión'),
+    subtitle: const Text('Bloquea búsquedas y descargas de imágenes y letras.'),
+    value: enabled ?? true,
+    onChanged: enabled == null
+        ? null
+        : (value) async {
+            try {
+              await MusicLookup.setOffline(value);
+              if (mounted) setState(() => enabled = value);
+            } on Exception {
+              if (context.mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text('No se pudo cambiar el modo de conexión.'),
+                  ),
+                );
+              }
+            }
+          },
   );
 }

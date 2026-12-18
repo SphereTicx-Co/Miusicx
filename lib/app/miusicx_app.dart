@@ -4,7 +4,8 @@ import '../features/library/presentation/library_screen.dart';
 import 'theme/app_theme.dart';
 
 class MiusicxApp extends StatelessWidget {
-  const MiusicxApp({super.key});
+  const MiusicxApp({super.key, this.temporaryLaunch = false});
+  final bool temporaryLaunch;
 
   @override
   Widget build(BuildContext context) {
@@ -12,7 +13,7 @@ class MiusicxApp extends StatelessWidget {
       title: 'Miusicx',
       debugShowCheckedModeBanner: false,
       theme: miusicxDarkTheme,
-      home: const LibraryScreen(),
+      home: LibraryScreen(temporaryLaunch: temporaryLaunch),
     );
   }
 }

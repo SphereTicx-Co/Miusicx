@@ -4,6 +4,30 @@ Historial de versiones públicas de Miusicx. El formato sigue [Keep a Changelog]
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-18
+
+### Added
+
+- Letras estáticas y sincronizadas desde etiquetas o archivos locales. El editor permite marcar versos, ajustar el desfase, guardar borradores e importar y exportar LRC o TXT.
+- Apertura temporal de archivos de audio desde otras aplicaciones de Android.
+- Temporizador por tiempo o número de canciones, con fundido de salida opcional.
+- Listas inteligentes por actividad y favoritas, importación y exportación M3U/M3U8 y varias colas guardadas. Se pueden reordenar las pistas y cambiar de cola en pausa.
+- Historial con tiempo escuchado por pista, canciones nunca escuchadas, posibles duplicados y favoritos de álbumes y artistas.
+
+### Changed
+
+- APK universal para ARM de 32 bits, ARM64 y x86-64. Android 7.0 sigue siendo el mínimo.
+- La biblioteca conserva hasta 20 000 registros de etiquetas y usa las carátulas locales para representar a los artistas.
+
+### Fixed
+
+- La mezcla conserva las canciones elegidas para reproducir a continuación y la cola mantiene visible la pista activa.
+- El editor evita perder borradores cuando coinciden varias operaciones de guardado.
+
+### Known Issues
+
+- La búsqueda opcional de letras en LRCLIB puede fallar en Android. La lectura y edición de letras locales funcionan sin conexión.
+
 ## [0.4.2] - 2026-12-12
 
 ### Added
@@ -134,9 +158,10 @@ Historial de versiones públicas de Miusicx. El formato sigue [Keep a Changelog]
 
 - El primer escaneo de bibliotecas grandes puede tardar.
 
-[0.4.2]: https://github.com/SphereTicx-Co/Miusicx/releases/tag/v0.4.2
-[0.4.0]: https://github.com/SphereTicx-Co/Miusicx/releases/tag/v0.4.0
-[0.3.5]: https://github.com/SphereTicx-Co/Miusicx/releases/tag/v0.3.5
-[0.3.0]: https://github.com/SphereTicx-Co/Miusicx/releases/tag/v0.3.0
-[0.2.0]: https://github.com/SphereTicx-Co/Miusicx/releases/tag/v0.2.0
-[0.1.0]: https://github.com/SphereTicx-Co/Miusicx/releases/tag/v0.1.0
+[0.5.0]: https://github.com/SphereTicx/Miusicx/releases/tag/v0.5.0
+[0.4.2]: https://github.com/SphereTicx/Miusicx/releases/tag/v0.4.2
+[0.4.0]: https://github.com/SphereTicx/Miusicx/releases/tag/v0.4.0
+[0.3.5]: https://github.com/SphereTicx/Miusicx/releases/tag/v0.3.5
+[0.3.0]: https://github.com/SphereTicx/Miusicx/releases/tag/v0.3.0
+[0.2.0]: https://github.com/SphereTicx/Miusicx/releases/tag/v0.2.0
+[0.1.0]: https://github.com/SphereTicx/Miusicx/releases/tag/v0.1.0

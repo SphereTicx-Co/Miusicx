@@ -1,9 +1,14 @@
 import 'local_track.dart';
 
 class LibraryActivity {
-  const LibraryActivity({this.tracks = const {}, this.favorites = const {}});
+  const LibraryActivity({
+    this.listened = const {},
+    this.tracks = const {},
+    this.favorites = const {},
+  });
 
   final Map<String, ({int? added, int? played, int plays})> tracks;
+  final Map<String, int> listened;
   final Set<String> favorites;
 
   List<LocalTrack> recentlyPlayed(List<LocalTrack> available) =>
